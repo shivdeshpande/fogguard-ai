@@ -1,0 +1,128 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: FogGuard AI - agentic connection-risk monitor (API Gateway, Lambda, EventBridge, DynamoDB, SNS, Bedrock via Strands Agents)
+
+Parameters:
+  AlertEmail:
+    Type: String
+    Default: ""
+    Description: Optional email to subscribe to SNS alerts (confirm the subscription email).
+  ModelId:
+    Type: String
+    Default: us.amazon.nova-lite-v1:0
+    Description: Bedrock model or inference profile id used by the Strands agents.
+  EnableLLM:
+    Type: String
+    Default: bedrock
+    AllowedValues: [bedrock, "off"]
+  LiveWeather:
+    Type: String
+    Default: "1"
+    AllowedValues: ["0", "1"]
+
+Conditions:
+  HasEmail: !Not [!Equals [!Ref AlertEmail, ""]]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    CodeUri: backend/
+    MemorySize: 512
+    Timeout: 60
+    Architectures: [arm64]
+    LoggingConfig:
+      LogFormat: JSON
+    Environment:
+      Variables:
+        TRIPS_TABLE: !Ref TripsTable
+        ALERTS_TOPIC_ARN: !Ref AlertsTopic
+        FOGGUARD_LLM: !Ref EnableLLM
+        FOGGUARD_MODEL_ID: !Ref ModelId
+        LIVE_WEATHER: !Ref LiveWeather
+
+Resources:
+  TripsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: trip_id, AttributeType: S}
+      KeySchema:
+        - {AttributeName: trip_id, KeyType: HASH}
+
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: FogGuard alerts
+
+  AlertsEmailSub:
+    Type: AWS::SNS::Subscription
+    Condition: HasEmail
+    Properties:
+      TopicArn: !Ref AlertsTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  FeedBus:
+    Type: AWS::Events::EventBus
+    Properties:
+      Name: fogguard-feeds
+
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: ["*"]
+        AllowMethods: [GET, POST, OPTIONS]
+        AllowHeaders: [content-type]
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: fogguard.api.api_handler
+      Timeout: 29
+      Policies: &policies
+        - DynamoDBCrudPolicy: {TableName: !Ref TripsTable}
+        - SNSPublishMessagePolicy: {TopicName: !GetAtt AlertsTopic.TopicName}
+        - Statement:
+            - Effect: Allow
+              Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream, bedrock:Converse, bedrock:ConverseStream]
+              Resource: "*"
+      Events:
+        Any:
+          Type: HttpApi
+          Properties: {ApiId: !Ref HttpApi, Path: "/{proxy+}", Method: ANY}
+
+  FeedFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: fogguard.api.feed_handler
+      Policies: *policies
+      Events:
+        TrainAndWeatherFeeds:
+          Type: EventBridgeRule
+          Properties:
+            EventBusName: !Ref FeedBus
+            Pattern:
+              source: [fogguard.feeds]
+
+  SchedulerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: fogguard.api.scheduler_handler
+      Policies: *policies
+      Events:
+        EveryFiveMinutes:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: rate(5 minutes)
+
+Outputs:
+  ApiUrl:
+    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  FeedBusName:
+    Value: !Ref FeedBus
+  TripsTableName:
+    Value: !Ref TripsTable
+  AlertsTopicArn:
+    Value: !Ref AlertsTopic

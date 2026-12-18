@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FogGuard AI – What we built and how it uses AWS</title>
+<style>
+  @page { size: A4; margin: 16mm 15mm 16mm 15mm; }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "Segoe UI", Inter, Helvetica, Arial, sans-serif; color: #14213a; font-size: 10pt; line-height: 1.45; margin: 0; }
+  h1 { font-size: 30pt; margin: 0 0 4px; letter-spacing: -0.5px; }
+  h2 { font-size: 16pt; margin: 14px 0 8px; color: #0b1a33; border-bottom: 2px solid #1fb894; padding-bottom: 4px; }
+  h3 { font-size: 12pt; margin: 14px 0 6px; color: #0b1a33; }
+  p { margin: 0 0 8px; }
+  .page { }
+  .newpage { break-before: page; }
+  h2, h3 { break-after: avoid; }
+  .box, tr, .stat, .note, .formula, figure, svg { break-inside: avoid; }
+  figure { margin: 0 0 8px; }
+  .kicker { color: #1a8f74; font-weight: 700; letter-spacing: .1em; font-size: 9pt; text-transform: uppercase; }
+  .muted { color: #5b6b85; }
+  .small { font-size: 9pt; }
+  .cover { background: #0b1220; color: #e8eef8; border-radius: 14px; padding: 28px 30px; margin-bottom: 16px; }
+  .cover h1 { color: #fff; }
+  .cover .tag { color: #5ee6c4; font-size: 18pt; font-weight: 700; margin-bottom: 14px; }
+  .cover p { color: #c7d2e5; font-size: 11.5pt; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 14px 0; }
+  .stat { border: 1px solid #d6dfec; border-radius: 10px; padding: 10px 12px; background: #f6f9fc; }
+  .stat b { display: block; font-size: 18pt; color: #118a6d; line-height: 1.1; }
+  .stat span { font-size: 8.5pt; color: #5b6b85; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 10px; font-size: 9.3pt; }
+  th { background: #0b1a33; color: #fff; text-align: left; padding: 6px 8px; font-weight: 600; }
+  td { padding: 6px 8px; border-bottom: 1px solid #e1e7f0; vertical-align: top; }
+  tr:nth-child(even) td { background: #f6f9fc; }
+  code { background: #eef2f8; padding: 1px 4px; border-radius: 4px; font-size: 8.8pt; }
+  .pill { display: inline-block; font-size: 8pt; font-weight: 700; padding: 1px 7px; border-radius: 999px; }
+  .ok { background: #d9f5ec; color: #0e7a5f; }
+  .todo { background: #fff1d6; color: #8a5a00; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .box { border: 1px solid #d6dfec; border-radius: 10px; padding: 10px 12px; background: #fbfcfe; }
+  .box h3 { margin-top: 0; }
+  ul { margin: 4px 0 8px; padding-left: 18px; }
+  li { margin-bottom: 3px; }
+  .formula { background: #0b1220; color: #5ee6c4; font-family: ui-monospace, Menlo, monospace; font-size: 15pt; padding: 10px 14px; border-radius: 10px; margin: 6px 0 8px; }
+  img.shot { width: 100%; border-radius: 8px; border: 1px solid #c9d3e2; }
+  .cap { font-size: 8.5pt; color: #5b6b85; margin: 3px 0 10px; }
+  .note { background: #eef8f4; border-left: 4px solid #1fb894; padding: 8px 12px; border-radius: 6px; margin: 8px 0; font-size: 9.5pt; }
+  .warn { background: #fff7e6; border-left: 4px solid #f0a800; }
+  svg text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+</style>
+</head>
+<body>
+
+<!-- PAGE 1 -->
+<section class="page">
+  <div class="cover">
+    <div class="kicker" style="color:#5ee6c4">AWS Winter Hacks 2026 · Fog Mode</div>
+    <h1>FogGuard AI</h1>
+    <div class="tag">Predict. Plan. Adapt.</div>
+    <p>An agentic journey-recovery system for two-train trips in fog. FogGuard watches both legs, estimates the risk of missing the connection as train, weather and passenger events arrive, recommends the next safe train with a backup, and turns the waiting time at the interchange into a short, safe plan. The passenger approves every change; FogGuard never books or cancels tickets.</p>
+    <p class="small" style="color:#8b9ab3">Demo corridor: Jaipur → New Delhi → Chandigarh. The timetable, station guide and delay model are illustrative.</p>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><b>4.4×</b><span>fewer missed connections than a timetable baseline (300 simulated journeys)</span></div>
+    <div class="stat"><b>2</b><span>alerts for the whole storyboard journey: one per material change</span></div>
+    <div class="stat"><b>3</b><span>Strands agents on Amazon Bedrock: Monitor, Replan, Delay Concierge</span></div>
+    <div class="stat"><b>29</b><span>automated tests passing (risk, routing, policy, concierge, API)</span></div>
+  </div>
+
+  <h2>The problem</h2>
+  <p>In winter, fog regularly delays trains across North India. A passenger with a connection, say Jaipur to New Delhi and then on to Chandigarh, usually learns too late that they will miss the second train. Train updates are patchy, arrive out of order, and go stale. The time needed to change platforms also varies. The hard part is deciding <b>when</b> to warn the passenger and <b>what</b> to recommend without spamming them or reacting to bad data.</p>
+
+  <h2>What we built</h2>
+  <div class="grid2">
+    <div class="box">
+      <h3>Event-driven decision engine</h3>
+      <ul>
+        <li>Observe → Evaluate → Replan → Notify loop per trip</li>
+        <li>Probabilistic risk: <code>P(miss) = P(A + T &gt; D)</code></li>
+        <li>Uncertainty grows with fog and with data age</li>
+        <li>Ranks alternatives; excludes cancelled, departed, non-running</li>
+        <li>Rejects duplicate and out-of-order reports</li>
+        <li>Reverts to the original train if the delay recovers</li>
+        <li>Alerts only on material change</li>
+      </ul>
+    </div>
+    <div class="box">
+      <h3>Agentic layer and passenger experience</h3>
+      <ul>
+        <li>Monitor, Replan and Delay Concierge agents (Strands Agents + Bedrock) with deterministic tools</li>
+        <li>Delay Concierge: food, lounge, retiring room, a fog-aware "start heading back by" time, a draft family message, and free-form Q&amp;A</li>
+        <li>Personalised for diet, elderly or kids, luggage and night travel</li>
+        <li>English / Hindi alerts and messages</li>
+        <li>Live visibility from Open-Meteo</li>
+        <li>React dashboard with replay, auto-play and evaluation</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- PAGE 2 -->
+<section class="page newpage">
+  <h2>Architecture on AWS</h2>
+  <svg viewBox="0 0 790 400" width="100%" xmlns="http://www.w3.org/2000/svg">
+    <defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#5b6b85"/></marker></defs>
+    <style>.b{fill:#fff;stroke:#9fb0c8;stroke-width:1.2;rx:8}.aws{fill:#fff4e5;stroke:#f0a800}.core{fill:#e6f7f1;stroke:#1fb894}.t{font-size:11px;fill:#14213a;font-weight:600}.s{font-size:9px;fill:#5b6b85}.l{stroke:#5b6b85;stroke-width:1.3;fill:none;marker-end:url(#a)}</style>
+    <!-- clients -->
+    <rect class="b" x="10" y="20" width="150" height="50" rx="8"/><text class="t" x="85" y="42" text-anchor="middle">Passenger dashboard</text><text class="s" x="85" y="57" text-anchor="middle">React + Vite</text>
+    <rect class="b aws" x="10" y="100" width="150" height="40" rx="8"/><text class="t" x="85" y="124" text-anchor="middle">AWS Amplify Hosting</text>
+    <rect class="b" x="10" y="190" width="150" height="50" rx="8"/><text class="t" x="85" y="212" text-anchor="middle">Train / weather feeds</text><text class="s" x="85" y="227" text-anchor="middle">RailRadar, Open-Meteo, replay</text>
+    <!-- entry -->
+    <rect class="b aws" x="210" y="20" width="150" height="50" rx="8"/><text class="t" x="285" y="42" text-anchor="middle">Amazon API Gateway</text><text class="s" x="285" y="57" text-anchor="middle">HTTP API</text>
+    <rect class="b aws" x="210" y="190" width="150" height="50" rx="8"/><text class="t" x="285" y="212" text-anchor="middle">Amazon EventBridge</text><text class="s" x="285" y="227" text-anchor="middle">bus: fogguard-feeds</text>
+    <rect class="b aws" x="210" y="290" width="150" height="50" rx="8"/><text class="t" x="285" y="312" text-anchor="middle">EventBridge Scheduler</text><text class="s" x="285" y="327" text-anchor="middle">rate(5 minutes)</text>
+    <!-- lambdas -->
+    <rect class="b aws" x="410" y="20" width="150" height="50" rx="8"/><text class="t" x="485" y="42" text-anchor="middle">AWS Lambda</text><text class="s" x="485" y="57" text-anchor="middle">api_handler</text>
+    <rect class="b aws" x="410" y="190" width="150" height="50" rx="8"/><text class="t" x="485" y="212" text-anchor="middle">AWS Lambda</text><text class="s" x="485" y="227" text-anchor="middle">feed_handler</text>
+    <rect class="b aws" x="410" y="290" width="150" height="50" rx="8"/><text class="t" x="485" y="312" text-anchor="middle">AWS Lambda</text><text class="s" x="485" y="327" text-anchor="middle">scheduler_handler</text>
+    <!-- core -->
+    <rect class="b core" x="590" y="120" width="160" height="80" rx="8"/><text class="t" x="670" y="145" text-anchor="middle">FogGuard engine</text><text class="s" x="670" y="161" text-anchor="middle">risk · routing · policy</text><text class="s" x="670" y="175" text-anchor="middle">concierge · agents</text>
+    <!-- data -->
+    <rect class="b aws" x="590" y="230" width="160" height="34" rx="8"/><text class="t" x="670" y="251" text-anchor="middle">Amazon DynamoDB</text>
+    <rect class="b aws" x="590" y="272" width="160" height="34" rx="8"/><text class="t" x="670" y="293" text-anchor="middle">Amazon SNS alerts</text>
+    <rect class="b aws" x="590" y="314" width="160" height="34" rx="8"/><text class="t" x="670" y="335" text-anchor="middle">Amazon Bedrock (Strands)</text>
+    <rect class="b aws" x="590" y="356" width="160" height="34" rx="8"/><text class="t" x="670" y="377" text-anchor="middle">Amazon CloudWatch Logs</text>
+    <rect class="b aws" x="590" y="20" width="160" height="50" rx="8"/><text class="t" x="670" y="42" text-anchor="middle">AWS SAM / CloudFormation</text><text class="s" x="670" y="57" text-anchor="middle">template.yaml (IaC)</text>
+    <!-- arrows -->
+    <path class="l" d="M85,70 L85,100"/>
+    <path class="l" d="M160,45 L210,45"/>
+    <path class="l" d="M160,215 L210,215"/>
+    <path class="l" d="M360,45 L410,45"/>
+    <path class="l" d="M360,215 L410,215"/>
+    <path class="l" d="M360,315 L410,315"/>
+    <path class="l" d="M560,45 C580,45 575,140 590,145"/>
+    <path class="l" d="M560,215 C578,215 575,180 590,175"/>
+    <path class="l" d="M560,315 C580,315 575,195 600,200"/>
+    <path class="l" d="M670,200 L670,230"/>
+    <path class="l" d="M750,160 C770,180 770,280 750,289"/>
+    <path class="l" d="M752,165 C780,200 780,320 750,331"/>
+  </svg>
+  <p class="cap" style="break-before: avoid">All three entry points (HTTP API, feed events and the 5-minute schedule) call the same <code>engine.process_event</code>. The replay demo and the live system therefore make decisions in exactly the same way.</p>
+
+  <h2>AWS services used</h2>
+  <table>
+    <tr><th style="width:21%">Service</th><th>What it does in FogGuard</th><th style="width:22%">Where</th></tr>
+    <tr><td><b>Amazon Bedrock</b></td><td>Hosts the foundation model (default: Amazon Nova Lite, configurable) behind the three agents. They explain risk and replans, plan the wait, and answer passenger questions in plain language.</td><td><code>agents.py</code>, IAM policy in SAM</td></tr>
+    <tr><td><b>Strands Agents</b> (AWS open source)</td><td>Agent framework. Each agent gets deterministic tools (<code>get_connection_risk</code>, <code>rank_alternatives</code>, <code>plan_wait_time</code>, <code>station_facilities</code>) and calls them instead of guessing times or probabilities.</td><td><code>agents.py</code></td></tr>
+    <tr><td><b>AWS Lambda</b></td><td>Three Python 3.12 (arm64) functions: the API, the feed-event handler and the scheduled re-evaluator.</td><td><code>api.py</code></td></tr>
+    <tr><td><b>Amazon API Gateway</b></td><td>HTTP API for creating trips, pushing events, approving plans, replaying the demo, asking the concierge and running the evaluation.</td><td><code>template.yaml</code></td></tr>
+    <tr><td><b>Amazon EventBridge</b></td><td>The <code>fogguard-feeds</code> custom bus receives train and weather updates from external feeds; a rule routes them to the feed Lambda.</td><td><code>feed_handler</code></td></tr>
+    <tr><td><b>EventBridge Scheduler</b></td><td>Every 5 minutes: re-evaluates active trips so ageing data raises uncertainty, and pulls live visibility from Open-Meteo.</td><td><code>scheduler_handler</code></td></tr>
+    <tr><td><b>Amazon DynamoDB</b></td><td>Trip state (itinerary, world state, source timestamps, active plan and version, alerts, decision history). Writes use optimistic locking on a revision number, so concurrent events can't overwrite each other.</td><td><code>store.py</code></td></tr>
+    <tr><td><b>Amazon SNS</b></td><td>Sends passenger alerts (email or SMS subscriptions) in English or Hindi, only when the recommendation or risk band materially changes.</td><td><code>notifier.py</code></td></tr>
+    <tr><td><b>AWS Amplify Hosting</b></td><td>Hosts the React dashboard; <code>VITE_API_URL</code> points it at the API Gateway URL.</td><td><code>frontend/</code></td></tr>
+    <tr><td><b>AWS SAM / CloudFormation</b></td><td>Infrastructure as code for the whole stack: table, topic, bus, schedule, functions, API and permissions.</td><td><code>template.yaml</code></td></tr>
+    <tr><td><b>Amazon CloudWatch</b></td><td>Structured JSON logs for every decision, alert and fallback.</td><td>Lambda logging config</td></tr>
+    <tr><td><b>AWS IAM</b></td><td>Least-privilege policies: DynamoDB CRUD on one table, SNS publish to one topic, Bedrock invoke.</td><td><code>template.yaml</code></td></tr>
+  </table>
+  <div class="note"><b>Status (18 Dec 2026):</b> deployed to AWS in us-east-1. Dashboard on Amplify Hosting at <code>https://main.d1vc7cp6x426bs.amplifyapp.com</code>; API at <code>https://fuudk7xnyf.execute-api.us-east-1.amazonaws.com</code>. The full fog storyboard runs end to end in the cloud with DynamoDB state and 2 alerts. Bedrock narration switches on once the new AWS account finishes verification; until then the agents use template text.</div>
+</section>
+
+<!-- PAGE 3 -->
+<section class="page">
+  <h2>How the agent decides</h2>
+  <div class="formula">P(miss) = P(A + T &gt; D)</div>
+  <p><b>A</b>: inbound arrival at the interchange ~ Normal(scheduled + reported delay, σ). <b>T</b>: the passenger's platform-transfer time. <b>D</b>: onward departure, including its own delay. <b>σ = 8 + fog term + 0.5 × minutes since the last train report</b>. The fog term is +5 below 200 m visibility, +3 below 500 m and +1 below 1 km. Stale or patchy data therefore raises the risk automatically. Worked example from our proposal: ETA 09:15, σ 15 min, 15 min transfer, 09:10 departure → <b>91%</b> miss risk, which the engine reproduces exactly.</p>
+
+  <table>
+    <tr><th style="width:32%">Event</th><th>Agent response</th></tr>
+    <tr><td>Inbound or outbound delay</td><td>Recompute risk. Keep the current train while risk ≤ the passenger's limit (default 20%). Revert to the original train when its risk drops below 10%; the gap between the two thresholds prevents flip-flopping.</td></tr>
+    <tr><td>Fog worsens / data goes stale</td><td>σ widens; the risk can cross the threshold with no new train report. The dashboard shows the age of the last report.</td></tr>
+    <tr><td>Transfer time or priority change</td><td>Apply the new transfer time. Rerank only if the priority changes (safest vs fastest).</td></tr>
+    <tr><td>Recommended train cancelled</td><td>Invalidate immediately, rerun the search, publish plan v+1 with a backup, send one alert.</td></tr>
+    <tr><td>Duplicate / out-of-order report</td><td>Ignored, using the per-event ID and per-source timestamps, and recorded in the decision history.</td></tr>
+    <tr><td>No feasible option</td><td>Explain why; direct the passenger to official information (NTES or the station enquiry desk).</td></tr>
+    <tr><td>Inbound arrives / destination reached</td><td>Uncertainty drops to zero; boarding is detected; monitoring ends.</td></tr>
+  </table>
+
+  <h3>The three agents</h3>
+  <table>
+    <tr><th style="width:18%">Agent</th><th style="width:36%">Tools</th><th>Role</th></tr>
+    <tr><td><b>Monitor</b></td><td><code>get_journey_state</code>, <code>get_connection_risk</code></td><td>Explains the current risk, ETA uncertainty and data freshness.</td></tr>
+    <tr><td><b>Replan</b></td><td>+ <code>rank_alternatives</code></td><td>Explains why a train is recommended, what the backup is, and that ticket availability must be checked.</td></tr>
+    <tr><td><b>Delay Concierge</b></td><td><code>plan_wait_time</code>, <code>station_facilities</code>, <code>rank_alternatives</code></td><td>Plans the wait at the interchange (stay close, in station, step out, or long wait), drafts the family message, and answers questions such as "I'm with my mother, where can we sit?".</td></tr>
+  </table>
+  <div class="note"><b>Safety by design:</b> times, probabilities and the choice of train come only from deterministic tools. The LLM explains and plans around those numbers, but it cannot change the recommendation, invent platforms or fares, or book anything. If Bedrock is unavailable, templates fill the same fields, so the app keeps working.</div>
+
+  <h3>Delay Concierge rules</h3>
+  <ul>
+    <li>"Start heading back by" = departure − transfer − buffer. The buffer is 20 min, +10 in dense fog, +5 in thick fog, and +5 when σ ≥ 20 min. No activity may run past it.</li>
+    <li>Stepping out of the station only when there are 75+ free minutes, it isn't night, and nobody in the group is elderly or a child.</li>
+    <li>Diet (vegetarian) and budget filters; a cloak room for heavy luggage; a mask tip when visibility is low.</li>
+  </ul>
+</section>
+
+<!-- PAGE 4 -->
+<section class="page newpage">
+  <h2>Demo: fog, missed connection, replan, cancellation</h2>
+  <figure><img class="shot" src="img/risk.png"><p class="cap"><b>07:24</b>: dense fog (140 m) and a +55 min delay move the New Delhi ETA to 09:15. The original 09:10 has a 91% miss risk, so the agent proposes the 10:15 (risk &lt;1%) with the 10:40 as backup and sends one alert. The three agents explain the decision.</p></figure>
+  <figure><img class="shot" src="img/cancel.png" style="max-height:150mm; object-fit: cover; object-position: top;"><p class="cap"><b>08:05</b>: the 10:15 is cancelled. The plan is invalidated and plan v3 recommends the 10:40, with the 11:30 as backup. The 10:15 is crossed out as cancelled, and the original 09:10 is now 71% risk because the last train report is 45 minutes old. Both alerts are listed on the right.</p></figure>
+</section>
+
+<!-- PAGE 5 -->
+<section class="page">
+  <h2>Evaluation against a timetable baseline</h2>
+  <p>We simulated <b>300 journeys</b> (56% fog days) on the corridor. Each has a hidden true delay and a patchy feed: noisy early reports, 30% of reports lost, 10% duplicated, 12% delivered out of order, and occasional cancellations. The <b>baseline</b> uses the latest received report, a point ETA and a fixed 15-minute buffer. It has no uncertainty model, deduplication or staleness handling. Both policies see the same events, and each plan is scored as it stood <b>30 minutes before the true arrival</b>, when the passenger has to act on it.</p>
+  <table>
+    <tr><th>Metric</th><th>FogGuard</th><th>Baseline</th></tr>
+    <tr><td>Missed connections</td><td><b>1.3% (4 / 300)</b></td><td>5.7% (17 / 300)</td></tr>
+    <tr><td>Average extra wait vs best possible train</td><td>9.0 min</td><td>2.1 min</td></tr>
+    <tr><td>Alerts per trip</td><td>1.06</td><td>0.48</td></tr>
+    <tr><td>First alert lead time (trips needing a change)</td><td><b>147 min before arrival</b></td><td>126 min</td></tr>
+    <tr><td>Decision latency per event</td><td>≈0.1 ms</td><td>—</td></tr>
+  </table>
+  <p><b>Reading the results:</b> FogGuard misses <b>4.4× fewer connections</b> and warns about 20 minutes earlier. The trade-off is about 7 minutes of extra waiting on average and about one alert per trip, because when the data is uncertain it picks a safer, slightly later train. That trade-off is what we wanted: missing a connection in fog can cost hours.</p>
+  <figure><img class="shot" src="img/eval.png" style="max-height:62mm; object-fit: cover; object-position: top;"><p class="cap">The evaluation panel in the dashboard runs the same simulation through the <code>/eval</code> API.</p></figure>
+
+  <h3>Hindi support</h3>
+  <figure><img class="shot" src="img/hindi.png" style="max-height:72mm; object-fit: cover; object-position: 0 55%;"><p class="cap">Alerts, plan reasons and the family message are available in Hindi, and SNS can send Hindi first.</p></figure>
+</section>
+
+<!-- PAGE 6 -->
+<section class="page">
+  <h2>Testing and quality</h2>
+  <ul>
+    <li><b>29 pytest tests</b>: the proposal's 91% worked example; σ growth with fog and staleness; ranking that excludes cancelled, departed and non-running trains; onward-train delays; safest vs fastest priority; the full storyboard replay (exactly two alerts); duplicate and out-of-order rejection; reverting to the original train without flip-flops; no-option handling without repeated alerts; preference changes; Delay Concierge deadlines and night or elderly rules; API errors; the scheduler; live weather; Hindi output; the evaluation beating the baseline.</li>
+    <li>End-to-end check in a browser: both replay scenarios, auto-play, manual event injection, live Open-Meteo visibility, the Hindi toggle and the evaluation panel. No console errors.</li>
+    <li>Strands agent construction checked; the Bedrock fallback path is verified when no credentials are present.</li>
+  </ul>
+
+  <div style="break-inside: avoid">
+  <h2>Repository layout</h2>
+  <table>
+    <tr><th style="width:34%">Path</th><th>Contents</th></tr>
+    <tr><td><code>backend/fogguard/engine.py</code></td><td>Orchestrator: event handling, decision policy, alerts, replay</td></tr>
+    <tr><td><code>risk.py</code> · <code>routing.py</code></td><td>Risk model; alternative search and ranking</td></tr>
+    <tr><td><code>concierge.py</code> · <code>agents.py</code></td><td>Delay Concierge planner; Strands/Bedrock agents and tools</td></tr>
+    <tr><td><code>store.py</code> · <code>notifier.py</code> · <code>live.py</code></td><td>DynamoDB / memory store; SNS alerts; Open-Meteo adapter</td></tr>
+    <tr><td><code>api.py</code> · <code>evaluation.py</code></td><td>Lambda handlers (API, EventBridge feed, scheduler); baseline evaluation</td></tr>
+    <tr><td><code>backend/fogguard/data/</code></td><td>Illustrative timetable, station guide, two labelled replay scenarios</td></tr>
+    <tr><td><code>frontend/</code> · <code>template.yaml</code></td><td>React dashboard; AWS SAM stack</td></tr>
+  </table>
+  </div>
+
+  <h2>Run and deploy</h2>
+  <p><b>Local:</b> <code>pip install -r backend/requirements.txt</code>, <code>npm run build</code> in <code>frontend/</code>, then <code>python backend/local_server.py</code> → http://localhost:8787. Deep link for recording: <code>?scenario=fog_demo&amp;step=3&amp;lang=hi&amp;eval=1</code>.</p>
+  <p><b>AWS:</b> <code>aws login</code>, then <code>sam build &amp;&amp; sam deploy</code> (settings in <code>samconfig.toml</code>; optional <code>AlertEmail</code> for SNS), then <code>./scripts/deploy_frontend.sh</code> to publish the dashboard to Amplify Hosting with <code>VITE_API_URL</code> set from the stack output <code>ApiUrl</code>. Feeds publish to the <code>fogguard-feeds</code> bus.</p>
+
+  <h2>Limitations and next steps</h2>
+  <ul>
+    <li>The timetable, station guide and delay distribution are illustrative. Next: real timetables from the Indian Railway Data project and delay distributions learned from the Hugging Face Indian Railways delay dataset.</li>
+    <li>Live train positions need a provider key (RailRadar or RailCore). The EventBridge bus is the adapter slot for them.</li>
+    <li>Multi-hop routing, fares and seat availability are out of scope for the MVP and shown as "verify".</li>
+    <li>Train ids and times in the demo are simulated. Passengers should always verify on NTES or at the station enquiry desk.</li>
+  </ul>
+</section>
+
+</body>
+</html>

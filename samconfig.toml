@@ -1,0 +1,14 @@
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "fogguard"
+resolve_s3 = true
+capabilities = ["CAPABILITY_IAM"]
+confirm_changeset = false
+
+[default.deploy.parameters.parameter_overrides]
+EnableLLM = "bedrock"
+LiveWeather = "1"
+
+[default.global.parameters]
+region = "us-east-1"

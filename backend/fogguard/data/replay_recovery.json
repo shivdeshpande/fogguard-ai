@@ -1,0 +1,19 @@
+{
+  "_note": "Labeled replay fixture: the delay recovers, so FogGuard reverts to the original connection; a platform change and a late-arriving report are handled without extra alerts.",
+  "scenario": "recovery",
+  "title": "Delay recovers: back to the original train",
+  "service_date": "2026-12-18",
+  "start_clock": "2026-12-18T06:45:00+05:30",
+  "events": [
+    {"at": "06:50", "event": {"event_id": "rv-01", "type": "train_status", "source": "train", "ts": "06:49", "payload": {"train_id": "IN-0545", "delay_min": 5, "note": "Departed Jaipur 5 min late"}}},
+    {"at": "07:05", "event": {"event_id": "rv-02", "type": "weather", "source": "weather", "ts": "07:05", "payload": {"station": "NDLS", "visibility_m": 320, "note": "Thick fog near New Delhi"}}},
+    {"at": "07:15", "event": {"event_id": "rv-03", "type": "train_status", "source": "train", "ts": "07:14", "payload": {"train_id": "IN-0545", "delay_min": 50, "note": "Held at a signal in fog"}}},
+    {"at": "07:45", "event": {"event_id": "rv-04", "type": "weather", "source": "weather", "ts": "07:45", "payload": {"station": "NDLS", "visibility_m": 900, "note": "Fog lifting"}}},
+    {"at": "07:50", "event": {"event_id": "rv-05", "type": "train_status", "source": "train", "ts": "07:49", "payload": {"train_id": "IN-0545", "delay_min": 12, "note": "Train made up time"}}},
+    {"at": "07:55", "event": {"event_id": "rv-06", "type": "train_status", "source": "train", "ts": "07:30", "payload": {"train_id": "IN-0545", "delay_min": 45, "note": "Late-arriving older report (out of order)"}}},
+    {"at": "08:00", "event": {"event_id": "rv-07", "type": "preference", "source": "passenger", "ts": "08:00", "payload": {"transfer_min": 20, "note": "Passenger learns the onward platform is far: transfer 20 min"}}},
+    {"at": "08:33", "event": {"event_id": "rv-08", "type": "arrived", "source": "train", "ts": "08:33", "payload": {"train_id": "IN-0545", "station": "NDLS", "note": "Inbound arrived at New Delhi"}}},
+    {"at": "09:11", "event": {"event_id": "rv-09", "type": "clock", "source": "clock", "ts": "09:11", "payload": {"note": "09:10 departs with the passenger on board"}}},
+    {"at": "11:52", "event": {"event_id": "rv-10", "type": "arrived", "source": "train", "ts": "11:52", "payload": {"train_id": "@active", "station": "CDG", "note": "Reached Chandigarh"}}}
+  ]
+}

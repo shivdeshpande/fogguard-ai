@@ -1,0 +1,146 @@
+{
+  "_note": "Labeled replay fixture for the demo storyboard. 'at' = demo clock when the event is delivered, 'ts' = source timestamp of the report. Includes a duplicate and an out-of-order report on purpose.",
+  "scenario": "fog_demo",
+  "service_date": "2026-12-18",
+  "start_clock": "2026-12-18T06:45:00+05:30",
+  "events": [
+    {
+      "at": "06:50",
+      "event": {
+        "event_id": "ev-01",
+        "type": "train_status",
+        "source": "train",
+        "ts": "06:49",
+        "payload": {
+          "train_id": "IN-0545",
+          "delay_min": 0,
+          "note": "Departed Jaipur on time"
+        }
+      }
+    },
+    {
+      "at": "07:20",
+      "event": {
+        "event_id": "ev-02",
+        "type": "weather",
+        "source": "weather",
+        "ts": "07:20",
+        "payload": {
+          "station": "NDLS",
+          "visibility_m": 140,
+          "note": "Dense fog reported near New Delhi"
+        }
+      }
+    },
+    {
+      "at": "07:24",
+      "event": {
+        "event_id": "ev-03",
+        "type": "train_status",
+        "source": "train",
+        "ts": "07:20",
+        "payload": {
+          "train_id": "IN-0545",
+          "delay_min": 55,
+          "note": "Running late in fog"
+        }
+      }
+    },
+    {
+      "at": "07:30",
+      "event": {
+        "event_id": "ev-03",
+        "type": "train_status",
+        "source": "train",
+        "ts": "07:20",
+        "payload": {
+          "train_id": "IN-0545",
+          "delay_min": 55,
+          "note": "Duplicate delivery of the same report"
+        }
+      }
+    },
+    {
+      "at": "07:40",
+      "event": {
+        "event_id": "ev-04",
+        "type": "train_status",
+        "source": "train",
+        "ts": "07:10",
+        "payload": {
+          "train_id": "IN-0545",
+          "delay_min": 20,
+          "note": "Late-arriving older report (out of order)"
+        }
+      }
+    },
+    {
+      "at": "08:05",
+      "event": {
+        "event_id": "ev-05",
+        "type": "cancellation",
+        "source": "service",
+        "ts": "08:04",
+        "payload": {
+          "train_id": "OUT-1015",
+          "note": "10:15 service cancelled"
+        }
+      }
+    },
+    {
+      "at": "08:05",
+      "event": {
+        "event_id": "ev-06",
+        "type": "train_status",
+        "source": "train",
+        "ts": "08:04",
+        "payload": {
+          "train_id": "IN-0545",
+          "delay_min": 70,
+          "note": "Fog slows the inbound train further"
+        }
+      }
+    },
+    {
+      "at": "08:12",
+      "event": {
+        "event_id": "ev-07",
+        "type": "approve",
+        "source": "passenger",
+        "ts": "08:12",
+        "payload": {
+          "note": "Passenger accepts the recommendation"
+        }
+      }
+    },
+    {
+      "at": "09:31",
+      "event": {
+        "event_id": "ev-08",
+        "type": "arrived",
+        "source": "train",
+        "ts": "09:31",
+        "payload": {
+          "train_id": "IN-0545",
+          "station": "NDLS",
+          "note": "Inbound arrived at New Delhi"
+        }
+      }
+    },
+    {
+      "at": "13:22",
+      "event": {
+        "event_id": "ev-09",
+        "type": "arrived",
+        "source": "train",
+        "ts": "13:22",
+        "payload": {
+          "train_id": "@active",
+          "station": "CDG",
+          "note": "Reached Chandigarh"
+        }
+      }
+    }
+  ],
+  "title": "Fog delay + cancellation (storyboard)"
+}

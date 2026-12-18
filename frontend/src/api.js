@@ -1,0 +1,25 @@
+const BASE = (import.meta.env.VITE_API_URL || "/api").replace(/\/$/, "");
+
+async function call(method, path, body) {
+  const res = await fetch(BASE + path, {
+    method,
+    headers: body ? { "content-type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+export const api = {
+  health: () => call("GET", "/health"),
+  timetable: () => call("GET", "/timetable"),
+  createTrip: (spec) => call("POST", "/trips", spec),
+  getTrip: (id) => call("GET", `/trips/${id}`),
+  sendEvent: (id, ev) => call("POST", `/trips/${id}/events`, ev),
+  replayNext: (id) => call("POST", `/trips/${id}/replay/next`),
+  scenarios: () => call("GET", "/scenarios"),
+  evaluation: () => call("GET", "/eval"),
+  liveWeather: (id) => call("POST", `/trips/${id}/live/weather`),
+  ask: (id, question) => call("POST", `/trips/${id}/ask`, { question }),
+};

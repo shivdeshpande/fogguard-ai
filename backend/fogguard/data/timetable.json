@@ -1,0 +1,20 @@
+{
+  "_note": "ILLUSTRATIVE timetable for the Jaipur -> New Delhi -> Chandigarh demo corridor. Train ids, times and run days are simulated, not real services. Verify real services on NTES / IRCTC.",
+  "service_date": "2026-12-18",
+  "stations": {
+    "JP":   {"name": "Jaipur",     "lat": 26.9196, "lon": 75.7878},
+    "NDLS": {"name": "New Delhi",  "lat": 28.6430, "lon": 77.2194},
+    "CDG":  {"name": "Chandigarh", "lat": 30.6687, "lon": 76.8216}
+  },
+  "trains": [
+    {"id": "IN-0545",  "name": "Pink City Demo Intercity", "from": "JP",   "to": "NDLS", "dep": "05:45", "arr": "08:20", "days": ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]},
+    {"id": "OUT-0740", "name": "Corridor Express 0740",    "from": "NDLS", "to": "CDG",  "dep": "07:40", "arr": "10:55", "days": ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]},
+    {"id": "OUT-0910", "name": "Corridor Express 0910",    "from": "NDLS", "to": "CDG",  "dep": "09:10", "arr": "11:50", "days": ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]},
+    {"id": "OUT-1015", "name": "Corridor Express 1015",    "from": "NDLS", "to": "CDG",  "dep": "10:15", "arr": "12:55", "days": ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]},
+    {"id": "OUT-1040", "name": "Corridor Express 1040",    "from": "NDLS", "to": "CDG",  "dep": "10:40", "arr": "13:20", "days": ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]},
+    {"id": "OUT-1130", "name": "Corridor Express 1130",    "from": "NDLS", "to": "CDG",  "dep": "11:30", "arr": "14:35", "days": ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]},
+    {"id": "OUT-1200", "name": "Weekend Special 1200",     "from": "NDLS", "to": "CDG",  "dep": "12:00", "arr": "14:50", "days": ["Sat","Sun"]},
+    {"id": "OUT-1345", "name": "Corridor Express 1345",    "from": "NDLS", "to": "CDG",  "dep": "13:45", "arr": "17:10", "days": ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]},
+    {"id": "OUT-1720", "name": "Corridor Express 1720",    "from": "NDLS", "to": "CDG",  "dep": "17:20", "arr": "20:30", "days": ["Mon","Tue","Wed","Thu","Fri","Sat"]}
+  ]
+}
