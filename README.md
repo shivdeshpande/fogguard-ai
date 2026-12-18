@@ -75,6 +75,7 @@ Prerequisites: AWS CLI signed in (`aws login`), SAM CLI, Python 3.12, Node 18+. 
 sam build
 sam deploy                      # settings saved in samconfig.toml (stack fogguard, us-east-1)
 ./scripts/deploy_frontend.sh    # builds the dashboard with VITE_API_URL and publishes it to Amplify Hosting
+python backend/scripts/smoke_aws.py  # live check: API, DynamoDB, EventBridge feed -> replan (needs boto3 "botocore[crt]")
 ```
 
 `deploy_frontend.sh` reads `ApiUrl` from the stack outputs, builds `frontend/dist`, and does an Amplify manual deploy (create-deployment → upload zip → start-deployment). Remove everything with `sam delete --stack-name fogguard` and `aws amplify delete-app --app-id <id>`.
