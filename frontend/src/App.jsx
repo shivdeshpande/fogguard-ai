@@ -15,6 +15,12 @@ const DEFAULT_SPEC = {
 };
 
 export default function App() {
+  const shareToken = new URLSearchParams(window.location.search).get("share");
+  if (shareToken) return <ShareView token={shareToken} />;
+  return <MainApp />;
+}
+
+function MainApp() {
   const [tt, setTt] = useState(null);
   const [health, setHealth] = useState(null);
   const [spec, setSpec] = useState(DEFAULT_SPEC);
@@ -91,9 +97,10 @@ export default function App() {
   });
   const start = () => run(async () => {
     const { scenario, inbound_train, onward_train, ...prefs } = spec;
+    if (!prefs.alert_email) delete prefs.alert_email;
     const body = mode === "live"
       ? { ...prefs, ...liveSpec, mode: "live" }
-      : { ...spec, scenario: scenario || undefined };
+      : { ...spec, scenario: scenario || undefined, alert_email: spec.alert_email || undefined };
     const t = await api.createTrip(body);
     setTrip(t);
     setLast(null);
@@ -212,7 +219,9 @@ function Setup({ tt, spec, setSpec, onStart, busy, scenarios, mode, setMode, liv
             <option value="light">Light</option><option value="heavy">Heavy</option>
           </select>
         </label>
-        <label>SMS / email alert language
+        <label>Email alerts (optional)<input type="email" placeholder="you@example.com" value={spec.alert_email || ""}
+          onChange={(e) => set("alert_email", e.target.value)} /></label>
+        <label>Alert language
           <select value={spec.prefs.lang || "en"} onChange={(e) => setPref("lang", e.target.value)}>
             <option value="en">English first</option><option value="hi">हिंदी पहले (Hindi first)</option>
           </select>
@@ -366,7 +375,9 @@ function Dashboard({ trip, last, busy, onNext, onSend, onReset, tt, lang, onLive
       <Journey trip={trip} planRow={planRow} />
       <div className="tiles">
         <Tile label="Weather at interchange" value={w.visibility_m != null ? `Visibility ${Math.round(w.visibility_m)} m` : "No report"}
-          sub={`${fogLevel(w.visibility_m)}${w.weather_ts ? " · " + hhmm(w.weather_ts) : ""}`} color={w.visibility_m != null && w.visibility_m < 500 ? "var(--warn)" : "var(--ok)"} />
+          sub={`${fogLevel(w.visibility_m)}${w.weather_ts ? " · " + hhmm(w.weather_ts) : ""}${trip.fog_outlook?.source === "forecast"
+            ? ` · at arrival ${hhmm(trip.fog_outlook.at)}: ${trip.fog_outlook.visibility_m} m (${trip.fog_outlook.level}, forecast)` : ""}`}
+          color={Math.min(w.visibility_m ?? 1e9, trip.fog_outlook?.visibility_m ?? 1e9) < 500 ? "var(--warn)" : "var(--ok)"} />
         <Tile label="Inbound train" value={w.inbound_arrived_at ? `Arrived ${hhmm(w.inbound_arrived_at)}` : `${w.inbound_delay_min >= 0 ? "+" : ""}${Math.round(w.inbound_delay_min)} min`}
           sub={`ETA ${hhmm(r.eta)} · ±${Math.round(r.sigma_min ?? 0)} min`} color={w.inbound_delay_min > 30 ? "var(--bad)" : "var(--ok)"} />
         <Tile label="Data freshness" value={dataAge == null ? "—" : `${Math.round(dataAge)} min old`} sub="Stale reports widen uncertainty"
@@ -451,6 +462,8 @@ function Dashboard({ trip, last, busy, onNext, onSend, onReset, tt, lang, onLive
           {trip.mode === "live" && <LivePanel trip={trip} busy={busy} onRefresh={onRefresh} />}
           <Controls trip={trip} busy={busy} onNext={onNext} onSend={onSend} onReset={onReset} last={last} total={total}
             onLive={onLive} playing={playing} setPlaying={setPlaying} />
+
+          <ShareCard key={trip.trip_id} trip={trip} />
 
           <section className="card">
             <div className="step">ALERTS SENT ({trip.alerts.length})</div>
@@ -606,6 +619,79 @@ function Controls({ trip, busy, onNext, onSend, onReset, last, total, onLive, pl
         </div>
       </details>
     </section>
+  );
+}
+
+function ShareCard({ trip }) {
+  const [token, setToken] = useState(trip.share_token);
+  const [notify, setNotify] = useState(trip.notify);
+  const [email, setEmail] = useState("");
+  const [msg, setMsg] = useState("");
+  const link = token ? `${window.location.origin}/?share=${token}` : null;
+  const makeLink = async () => { try { setToken((await api.share(trip.trip_id)).share_token); } catch (e) { setMsg(e.message); } };
+  const copy = async () => { try { await navigator.clipboard.writeText(link); setMsg("Link copied."); } catch { setMsg(link); } };
+  const subscribe = async () => { try { setNotify((await api.notify(trip.trip_id, email)).notify); setMsg(""); } catch (e) { setMsg(e.message); } };
+  const check = async () => { try { setNotify((await api.notifyStatus(trip.trip_id)).notify); } catch (e) { setMsg(e.message); } };
+  const label = { pending_confirmation: "check your inbox and click Confirm subscription", confirmed: "confirmed", local: "local mode (not sent)", not_subscribed: "not subscribed" };
+  return (
+    <section className="card">
+      <div className="step">SHARE &amp; ALERTS</div>
+      <div className="row gap">
+        {link ? <><input readOnly value={link} onFocus={(e) => e.target.select()} /><button className="small-btn" onClick={copy}>Copy</button>
+          <a className="small-btn" href={link} target="_blank" rel="noreferrer">Open</a></>
+          : <button className="small-btn" onClick={makeLink}>Create family tracking link</button>}
+      </div>
+      <div className="tiny muted">Read-only page for family: where the traveller is, the connection, and the message. No controls, no email shown.</div>
+      {notify ? (
+        <div className="small">Email alerts to {notify.email}: <b>{label[notify.status] || notify.status}</b>
+          {notify.status === "pending_confirmation" && <button className="small-btn" onClick={check}>I confirmed</button>}</div>
+      ) : (
+        <div className="row gap"><input type="email" placeholder="Email for alerts" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <button className="small-btn" disabled={!email} onClick={subscribe}>Send me alerts</button></div>
+      )}
+      {msg && <div className="tiny muted">{msg}</div>}
+    </section>
+  );
+}
+
+function ShareView({ token }) {
+  const [v, setV] = useState(null);
+  const [err, setErr] = useState("");
+  const [lang, setLang] = useState("en");
+  useEffect(() => {
+    const load = () => api.shareView(token).then((x) => { setV(x); setErr(""); }).catch((e) => setErr(e.message));
+    load();
+    const id = setInterval(load, 60000);
+    return () => clearInterval(id);
+  }, [token]);
+  if (err) return <div className="app"><div className="error">{err}</div></div>;
+  if (!v) return <div className="app"><section className="card">Loading journey…</section></div>;
+  const st = v.stations, inb = v.inbound, c = v.connection;
+  const where = v.status === "ended" ? `Reached ${st.destination.name}.`
+    : v.onboard ? `On board ${c?.name} to ${st.destination.name}.`
+    : inb.arrived_at ? `Reached ${st.interchange.name} at ${hhmm(inb.arrived_at)}, waiting for the connection.`
+    : `On ${inb.name}${inb.near ? `, near ${inb.near}` : ""}. Expected at ${st.interchange.name} around ${hhmm(inb.eta)}${inb.delay_min ? ` (${inb.delay_min > 0 ? "+" : ""}${Math.round(inb.delay_min)} min)` : ""}.`;
+  return (
+    <div className="app share">
+      <header className="top">
+        <div><span className="brand">FOG GUARD</span><span className="crumb">/ FAMILY VIEW</span></div>
+        <div className="row gap">
+          <button className="small-btn" onClick={() => setLang(lang === "en" ? "hi" : "en")}>{lang === "en" ? "हिंदी" : "English"}</button>
+          {v.mode === "live" && <span className="pill livepill">● LIVE</span>}
+          <span className="pill clock">Updated {hhmm(v.updated)} IST</span>
+        </div>
+      </header>
+      <section className="card">
+        <h1>{v.passenger}'s journey to {st.destination.name}</h1>
+        <p className="big-line">{where}</p>
+        {c && !v.onboard && v.status !== "ended" && (
+          <p>Connection: <b>{c.name}</b>{c.from && c.from !== st.interchange.code ? ` from ${c.from}` : ""} at <b>{hhmm(c.dep)}</b>, arriving {st.destination.name} around <b>{hhmm(c.arr)}</b>{v.replanned ? " (changed because of delays)" : ""}.</p>
+        )}
+        {v.fog && v.fog.level !== "clear" && <p className="warn">{v.fog.source === "forecast" ? "Fog forecast" : "Fog"} at {st.interchange.name}: {v.fog.visibility_m} m visibility ({v.fog.level}).</p>}
+        {v.family_message && <div className="alert"><div className="tiny muted">MESSAGE</div>{lang === "hi" && v.family_message_hi ? v.family_message_hi : v.family_message}</div>}
+        <div className="tiny muted">This page refreshes every minute. Times are estimates; FogGuard never books or cancels tickets.</div>
+      </section>
+    </div>
   );
 }
 

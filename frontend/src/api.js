@@ -26,5 +26,9 @@ export const api = {
   between: (from, to, date) => call("GET", `/trains/between?from=${from}&to=${to}&date=${date}`),
   onward: (from, to, arrival) => call("GET", `/trains/onward?from=${from}&to=${to}&arrival=${encodeURIComponent(arrival)}`),
   railStatus: () => call("GET", "/rail/status"),
+  notify: (id, email) => call("POST", `/trips/${id}/notify`, { email }),
+  notifyStatus: (id) => call("GET", `/trips/${id}/notify`),
+  share: (id) => call("POST", `/trips/${id}/share`),
+  shareView: (token) => call("GET", `/share/${token}`),
   refresh: (id, force = true) => call("POST", `/trips/${id}/refresh`, { force }),
 };

@@ -99,6 +99,12 @@ frontend/           React + Vite dashboard
 template.yaml       AWS SAM stack
 ```
 
+## Alerts, fog forecast and family link
+
+- **Email alerts (Amazon SNS)**: add an email when starting a trip (or later on the dashboard). FogGuard subscribes it to the alerts topic with a filter policy `{"recipient": [email]}` and tags every alert with that attribute, so each person only gets their own trip's alerts. AWS sends a one-time confirmation email first. Emails are masked in every API response.
+- **Fog forecast**: the Open-Meteo call also returns hourly visibility for the next 36 hours. When the first train is more than 45 minutes from the change station, FogGuard uses the forecast fog at its expected arrival time (worst value within ±1 h) to size the uncertainty, and sends one "Fog expected at arrival" alert if thick or dense fog is forecast.
+- **Family tracking link**: every trip gets a random share token. `/?share=<token>` is a read-only page with where the traveller is, the connection, fog, and the family message in English or Hindi. It refreshes every minute and shows no email or controls.
+
 ## Live mode
 
 - **Stations**: the open Indian Railways dataset ([datameet/railways](https://github.com/datameet/railways), CC0) compiled into `backend/fogguard/data/stations.json` by `scripts/build_stations.py` (8,697 stations with coordinates, ranked by how many trains halt there).

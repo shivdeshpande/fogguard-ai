@@ -23,6 +23,10 @@ Parameters:
     Type: String
     Default: /fogguard/railradar-api-key
     Description: SSM SecureString holding the RailRadar API key (create it yourself; never in the template).
+  AppUrl:
+    Type: String
+    Default: https://main.d1vc7cp6x426bs.amplifyapp.com
+    Description: Public URL of the dashboard, used for links in alert emails.
   RailDailyBudget:
     Type: String
     Default: "15"
@@ -49,6 +53,7 @@ Globals:
         LIVE_WEATHER: !Ref LiveWeather
         RAILRADAR_KEY_PARAM: !Ref RailKeyParam
         RAIL_DAILY_BUDGET: !Ref RailDailyBudget
+        APP_URL: !Ref AppUrl
 
 Resources:
   TripsTable:
@@ -98,6 +103,9 @@ Resources:
             - Effect: Allow
               Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
               Resource: "*"
+            - Effect: Allow
+              Action: [sns:Subscribe, sns:ListSubscriptionsByTopic]
+              Resource: !Ref AlertsTopic
             - Effect: Allow
               Action: ssm:GetParameter
               Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${RailKeyParam}"

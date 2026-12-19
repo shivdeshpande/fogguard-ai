@@ -167,6 +167,8 @@ def process_event(trip: dict, event: dict, at: str | datetime | None = None) -> 
     elif etype == "weather":
         w["visibility_m"] = float(payload["visibility_m"])
         w["weather_ts"] = tu.iso(ts)
+        if payload.get("forecast"):
+            w["vis_forecast"] = payload["forecast"][:36]
         w["weather_live"] = bool(payload.get("observed_at"))
         lvl = rk.fog_level(w["visibility_m"])
         summary = ("Live v" if w["weather_live"] else "V") + f"isibility {w['visibility_m']:.0f} m at {da.station_name(payload.get('station', trip['interchange']))} ({lvl if lvl == 'clear' else lvl + ' fog'})"
@@ -219,6 +221,19 @@ def process_event(trip: dict, event: dict, at: str | datetime | None = None) -> 
 
 # ---------------------------------------------------------------- decision loop
 
+def fog_at(trip: dict, when: datetime) -> tuple[float | None, str]:
+    """Visibility that matters at `when`: the hourly forecast (worst value within ±1 h) when `when`
+    is more than 45 min ahead and a forecast exists, otherwise the latest observation."""
+    w = trip["world"]
+    now = tu.parse(trip["clock"])
+    fc = w.get("vis_forecast")
+    if fc and tu.minutes_between(now, when) > 45:
+        near = [v for t, v in fc if abs(tu.minutes_between(tu.parse(t), when)) <= 60]
+        if near:
+            return min(near), "forecast"
+    return w["visibility_m"], "observed"
+
+
 def _inbound_eta(trip: dict) -> tuple[datetime, float, float, bool]:
     w = trip["world"]
     now = tu.parse(trip["clock"])
@@ -226,7 +241,8 @@ def _inbound_eta(trip: dict) -> tuple[datetime, float, float, bool]:
         return tu.parse(w["inbound_arrived_at"]), 0.0, 0.0, True
     eta = tu.add_min(tu.parse(trip["legs"]["inbound"]["sched_arr"]), w["inbound_delay_min"])
     age = tu.minutes_between(tu.parse(w["train_ts"]), now) if w["train_ts"] else 30.0
-    return eta, rk.delay_sigma(w["visibility_m"], age), age, False
+    vis, _ = fog_at(trip, eta)
+    return eta, rk.delay_sigma(vis, age), age, False
 
 
 def _rank(trip: dict, eta, sigma) -> list[dict]:
@@ -271,6 +287,10 @@ def _evaluate(trip: dict, event_type: str) -> list[str]:
                         "data_age_min": 0}
         trip["itinerary"] = None
         return actions
+
+    vis_eta, vis_src = fog_at(trip, eta)
+    trip["fog_outlook"] = None if vis_eta is None or arrived else {
+        "at": tu.iso(eta), "visibility_m": round(vis_eta), "level": rk.fog_level(vis_eta), "source": vis_src}
 
     recommended = next((r for r in rows if r["decision"] == "RECOMMEND"), None)
     backup = next((r for r in rows if r["decision"] == "BACKUP"), None)
@@ -340,7 +360,7 @@ def _evaluate(trip: dict, event_type: str) -> list[str]:
         trip["itinerary"] = concierge.plan_wait(
             station=trip["interchange"], eta=eta, transfer_min=p["transfer_min"] + active.get("extra_transfer_min", 0),
             departure=tu.parse(active["dep"]),
-            sigma_min=sigma, visibility_m=w["visibility_m"], prefs=p["prefs"], train_name=active["name"],
+            sigma_min=sigma, visibility_m=vis_eta, prefs=p["prefs"], train_name=active["name"],
             destination_name=da.station_name(trip["destination"]),
             dest_arrival=active["arr"], replanned=plan["train_id"] != trip["legs"]["onward"]["train_id"])
         if active.get("extra_transfer_min"):
@@ -387,9 +407,19 @@ def _maybe_alert(trip: dict, actions: list[str]) -> None:
         title = "Connection at risk"
         msg = f"Miss risk is now {rk.fmt_pct(risk['p_miss'])} for {plan['train_id']}."
         msg_hi = f"कनेक्शन खतरे में: {plan['train_id']} छूटने का जोखिम अब {rk.fmt_pct(risk['p_miss'])} है।"
+    elif (fo := trip.get("fog_outlook")) and fo["source"] == "forecast" and fo["visibility_m"] < 500 \
+            and not last.get("fog_warned") and trip["status"] == "monitoring":
+        title = "Fog expected at arrival"
+        st_name = (trip.get("names") or {}).get(trip["interchange"], trip["interchange"])
+        msg = (f"{fo['level'].capitalize()} fog ({fo['visibility_m']} m) is forecast at {st_name} around "
+               f"{tu.hhmm(fo['at'])}, when your train is due. FogGuard has widened its delay estimate; miss risk for "
+               f"{plan['train_id']} is {rk.fmt_pct(risk['p_miss'])}.")
+        msg_hi = (f"{st_name} पर लगभग {tu.hhmm(fo['at'])} बजे घना कोहरा ({fo['visibility_m']} मी) होने का अनुमान है। "
+                  f"FogGuard ने देरी का अनुमान बढ़ाया है; {plan['train_id']} छूटने का जोखिम {rk.fmt_pct(risk['p_miss'])} है।")
     if title:
         title_hi = {"No safe connection found": "कोई सुरक्षित कनेक्शन नहीं", "Original connection is safe again": "मूल कनेक्शन फिर सुरक्षित",
-                    "New recommended train": "नई सुझाई गई ट्रेन", "Connection at risk": "कनेक्शन खतरे में"}[title]
+                    "New recommended train": "नई सुझाई गई ट्रेन", "Connection at risk": "कनेक्शन खतरे में",
+                    "Fog expected at arrival": "पहुँचने पर कोहरे की आशंका"}[title]
         alert = {"at": trip["clock"], "title": title, "message": msg, "title_hi": title_hi, "message_hi": msg_hi,
                  "plan_version": plan["version"],
                  "band": risk["band"], "channel": None}
@@ -399,7 +429,8 @@ def _maybe_alert(trip: dict, actions: list[str]) -> None:
             alert["channel"] = f"failed: {e}"
         trip["alerts"].append(alert)
         actions.append(f"Alert sent: {title}")
-    trip["last_alert"] = {"plan_version": plan["version"],
+    fog_warned = last.get("fog_warned", False) or title == "Fog expected at arrival"
+    trip["last_alert"] = {"plan_version": plan["version"], "fog_warned": fog_warned,
                           "band": risk["band"] if title or rk.BAND_ORDER[risk["band"]] > rk.BAND_ORDER[last["band"]] else last["band"],
                           "status": trip["status"]}
     # When a new plan is published the band baseline resets to the new plan's band.

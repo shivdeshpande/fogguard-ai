@@ -97,3 +97,4 @@ details summary { cursor: pointer; color: var(--muted); margin-top: 8px; }
 .opts { position: absolute; z-index: 5; top: 100%; left: 0; right: 0; max-height: 240px; overflow: auto; background: var(--card, #121821); border: 1px solid var(--line, #2a3340); border-radius: 6px; }
 .opt { padding: 6px 8px; cursor: pointer; font-size: 13px; }
 .opt:hover { background: rgba(255, 255, 255, 0.06); }
+.share .big-line { font-size: 20px; line-height: 1.4; margin: 8px 0 14px; }

@@ -9,6 +9,9 @@ Routes (HTTP API):
   GET  /rail/status                 live-data configuration and daily budget
   POST /trips                       create a trip: demo (replay/manual) or {"mode": "live", ...}
   POST /trips/{id}/refresh          live trips: fetch weather + running status now
+  POST /trips/{id}/notify           {"email"}: email alerts for this trip (SNS, confirm once)
+  GET  /trips/{id}/notify           email subscription status
+  GET  /share/{token}               read-only family view (no email, no controls)
   GET  /trips/{id}
   POST /trips/{id}/events           push a train / weather / cancellation / preference / approve event
   POST /trips/{id}/replay/next      deliver the next replay event (demo clock)
@@ -35,8 +38,60 @@ CORS = {"Access-Control-Allow-Origin": os.environ.get("CORS_ORIGIN", "*"),
         "Access-Control-Allow-Methods": "GET,POST,OPTIONS"}
 
 
+def _mask(body):
+    """Never send a passenger's email address back out: mask it wherever a trip is returned."""
+    if isinstance(body, dict):
+        if isinstance(body.get("notify"), dict) and body["notify"].get("email"):
+            from .notifier import mask_email
+            body = {**body, "notify": {**body["notify"], "email": mask_email(body["notify"]["email"])}}
+        if isinstance(body.get("trip"), dict):
+            body = {**body, "trip": _mask(body["trip"])}
+    return body
+
+
 def _resp(status: int, body) -> dict:
-    return {"statusCode": status, "headers": {"content-type": "application/json", **CORS}, "body": json.dumps(body)}
+    return {"statusCode": status, "headers": {"content-type": "application/json", **CORS},
+            "body": json.dumps(_mask(body))}
+
+
+def _attach_share_and_email(trip: dict, email: str | None) -> dict:
+    """New trips get a family share token (indexed as a meta item) and, optionally, email alerts."""
+    import uuid
+    from . import notifier
+    trip["share_token"] = uuid.uuid4().hex[:16]
+    get_store().put({"trip_id": f"share:{trip['share_token']}", "status": "meta", "rev": 0, "target": trip["trip_id"]})
+    if email:
+        email = email.strip().lower()
+        if not notifier.valid_email(email):
+            raise engine.TripError("That email address doesn't look right.")
+        trip["notify"] = {"email": email, "status": notifier.subscribe(email)}
+    return trip
+
+
+def share_view(trip: dict) -> dict:
+    """What a family member sees: where the traveller is, the plan, and the message. No controls."""
+    names = trip.get("names") or {}
+    plan_row = next((a for a in trip.get("alternatives", []) if a["train_id"] == trip["plan"]["train_id"]), None)
+    lv = (trip.get("live") or {}).get("last") or {}
+    it = trip.get("itinerary") or {}
+    return {
+        "passenger": (trip["passenger"].get("name") or "Traveller").split()[0],
+        "mode": trip.get("mode"), "status": trip["status"], "updated": trip["clock"],
+        "stations": {k: {"code": trip[k], "name": names.get(trip[k], trip[k])}
+                     for k in ("origin", "interchange", "destination")},
+        "inbound": {**{k: trip["legs"]["inbound"][k] for k in ("train_id", "name", "dep", "sched_arr")},
+                    "eta": (trip.get("risk") or {}).get("eta"),
+                    "arrived_at": trip["world"].get("inbound_arrived_at"),
+                    "delay_min": trip["world"].get("inbound_delay_min"),
+                    "near": (lv.get("current") or {}).get("name")},
+        "connection": plan_row and {k: plan_row.get(k) for k in ("train_id", "name", "dep", "arr", "from")},
+        "plan_status": trip["plan"]["status"], "onboard": trip["world"].get("onboard", False),
+        "risk_band": (trip.get("risk") or {}).get("band"),
+        "fog": trip.get("fog_outlook"),
+        "visibility_m": trip["world"].get("visibility_m"),
+        "family_message": it.get("family_message"), "family_message_hi": it.get("family_message_hi"),
+        "replanned": trip["plan"]["train_id"] != trip["legs"]["onward"]["train_id"],
+    }
 
 
 def _load(trip_id: str) -> dict:
@@ -118,13 +173,19 @@ def api_handler(event, context=None):
                     spec = livetrip.build_spec(body)
                 except rail.RailError as e:
                     return _resp(503, {"error": str(e), "code": e.code})
-                trip = engine.create_trip(spec)
+                trip = _attach_share_and_email(engine.create_trip(spec), body.get("alert_email"))
                 get_store().put(trip)
                 trip, _ = _refresh(trip["trip_id"], force=True)
                 return _resp(201, trip)
-            trip = engine.create_trip(body)
+            trip = _attach_share_and_email(engine.create_trip(body), body.get("alert_email"))
             get_store().put(trip)
             return _resp(201, trip)
+        m = re.fullmatch(r"/share/([a-f0-9]{16})", path)
+        if m and method == "GET":
+            ref = get_store().get(f"share:{m.group(1)}")
+            if not ref:
+                return _resp(404, {"error": "This tracking link is not valid."})
+            return _resp(200, share_view(_load(ref["target"])))
         m = re.fullmatch(r"/trips/([\w-]+)(/.*)?", path)
         if m:
             trip_id, sub = m.group(1), m.group(2) or ""
@@ -136,6 +197,33 @@ def api_handler(event, context=None):
             if sub == "/replay/next" and method == "POST":
                 trip, res = _mutate(trip_id, engine.replay_next)
                 return _resp(200, {"result": res, "trip": trip})
+            if sub == "/notify" and method == "POST":
+                from . import notifier
+                email = (body.get("email") or "").strip().lower()
+                if not notifier.valid_email(email):
+                    return _resp(400, {"error": "That email address doesn't look right."})
+                status = notifier.subscribe(email)
+                trip, _ = _mutate(trip_id, lambda t: (t.update(notify={"email": email, "status": status}),
+                                                      {"outcome": "applied"})[1])
+                return _resp(200, {"notify": trip["notify"]})
+            if sub == "/notify" and method == "GET":
+                from . import notifier
+                trip = _load(trip_id)
+                n = trip.get("notify")
+                if not n:
+                    return _resp(200, {"notify": None})
+                status = notifier.subscription_status(n["email"])
+                if status != n.get("status"):
+                    trip, _ = _mutate(trip_id, lambda t: (t["notify"].update(status=status), {"outcome": "applied"})[1])
+                return _resp(200, {"notify": {**n, "status": status}})
+            if sub == "/share" and method == "POST":
+                trip = _load(trip_id)
+                if not trip.get("share_token"):
+                    import uuid
+                    token = uuid.uuid4().hex[:16]
+                    get_store().put({"trip_id": f"share:{token}", "status": "meta", "rev": 0, "target": trip_id})
+                    trip, _ = _mutate(trip_id, lambda t: (t.update(share_token=token), {"outcome": "applied"})[1])
+                return _resp(200, {"share_token": trip["share_token"]})
             if sub == "/refresh" and method == "POST":
                 trip, res = _refresh(trip_id, force=bool(body.get("force", True)))
                 return _resp(200, {"result": res, "trip": trip})
