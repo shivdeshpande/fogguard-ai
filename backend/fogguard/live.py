@@ -10,7 +10,7 @@ from . import timeutil as tu
 
 
 def fetch_visibility(station: str, timeout: float = 5.0) -> dict | None:
-    st = da.timetable()["stations"].get(station)
+    st = da.station(station)
     if not st:
         return None
     url = ("https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"

@@ -19,6 +19,14 @@ Parameters:
     Type: String
     Default: "1"
     AllowedValues: ["0", "1"]
+  RailKeyParam:
+    Type: String
+    Default: /fogguard/railradar-api-key
+    Description: SSM SecureString holding the RailRadar API key (create it yourself; never in the template).
+  RailDailyBudget:
+    Type: String
+    Default: "15"
+    Description: Max RailRadar calls per IST day (free tier is 500/month).
 
 Conditions:
   HasEmail: !Not [!Equals [!Ref AlertEmail, ""]]
@@ -39,6 +47,8 @@ Globals:
         FOGGUARD_LLM: !Ref EnableLLM
         FOGGUARD_MODEL_ID: !Ref ModelId
         LIVE_WEATHER: !Ref LiveWeather
+        RAILRADAR_KEY_PARAM: !Ref RailKeyParam
+        RAIL_DAILY_BUDGET: !Ref RailDailyBudget
 
 Resources:
   TripsTable:
@@ -86,8 +96,11 @@ Resources:
         - SNSPublishMessagePolicy: {TopicName: !GetAtt AlertsTopic.TopicName}
         - Statement:
             - Effect: Allow
-              Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream, bedrock:Converse, bedrock:ConverseStream]
+              Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
               Resource: "*"
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${RailKeyParam}"
       Events:
         Any:
           Type: HttpApi

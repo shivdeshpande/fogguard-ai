@@ -2,9 +2,12 @@
 
 You're taking two trains home and the first one is running late in fog. FogGuard watches both legs of the journey and estimates the risk of missing the connection as train, weather and passenger events arrive. When the risk gets too high it recommends the next safe train, and its **Delay Concierge** agent plans how to use the waiting time at the interchange.
 
-Built for **AWS Winter Hacks 2026 (Fog Mode)**. Demo corridor: Jaipur → New Delhi → Chandigarh.
+Built for **AWS Winter Hacks 2026 (Fog Mode)**. Two modes:
 
-> The timetable, station guide and delay model are **illustrative**. FogGuard never books or cancels tickets; verify services on NTES or at the station enquiry.
+- **Live journey**: pick any three stations in India and real trains. FogGuard tracks the first train's running status (RailRadar), the fog at the change station (Open-Meteo) and replans the second leg in real time.
+- **Demo replay**: the scripted Jaipur → New Delhi → Chandigarh fog storyboard on an illustrative timetable.
+
+> Live positions are crowd-sourced and can lag; FogGuard never books or cancels tickets. Verify services on NTES or at the station enquiry.
 
 ## What it does
 
@@ -96,6 +99,19 @@ frontend/           React + Vite dashboard
 template.yaml       AWS SAM stack
 ```
 
-## Data sources (planned / partial)
+## Live mode
+
+- **Stations**: the open Indian Railways dataset ([datameet/railways](https://github.com/datameet/railways), CC0) compiled into `backend/fogguard/data/stations.json` by `scripts/build_stations.py` (8,697 stations with coordinates, ranked by how many trains halt there).
+- **Trains between stations** and **live running status**: [RailRadar](https://railradar.in/docs) (`/v1/trains/between/{from}/{to}`, `/v1/trains/{number}/live`). Searches are cached for 6 hours.
+- **Polling** (`livetrip.py`): the scheduler Lambda checks each live trip every 5 minutes, but calls RailRadar only when due: every 40 min when the inbound train is 3 h+ away, 20 min within 3 h, 10 min within the last hour, starting 20 min before departure and stopping once it reaches the change station. Weather every 20 min. A daily budget (`RailDailyBudget`, default 15 calls) protects the free tier (500/month).
+- **The API key** lives in SSM Parameter Store, never in code or the template:
+
+```bash
+read -s RR_KEY && aws ssm put-parameter --name /fogguard/railradar-api-key --type SecureString --value "$RR_KEY" && unset RR_KEY
+```
+
+The Lambdas pick it up within a minute; `GET /api/rail/status` shows whether it is configured and how much budget is left. Without a key, live search returns a clear 503 and demo mode keeps working.
+
+## Data sources
 
 Open-Meteo (live visibility, wired in), Indian Railways delay data on Hugging Face and the Indian Railway Data timetable on GitHub (for delay distributions and real timetables), RailRadar/RailCore (live train feeds, adapter slot via EventBridge), NTES (manual verification).

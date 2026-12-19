@@ -19,8 +19,10 @@ class Handler(BaseHTTPRequestHandler):
     def _api(self, method):
         length = int(self.headers.get("content-length") or 0)
         body = self.rfile.read(length).decode() if length else None
-        path = self.path.split("?")[0][len("/api"):] or "/"
-        resp = api_handler({"rawPath": path, "body": body, "requestContext": {"http": {"method": method}}})
+        path, _, qs = self.path.partition("?")
+        path = path[len("/api"):] or "/"
+        resp = api_handler({"rawPath": path, "rawQueryString": qs, "body": body,
+                            "requestContext": {"http": {"method": method}}})
         self.send_response(resp["statusCode"])
         for k, v in resp["headers"].items():
             self.send_header(k, v)

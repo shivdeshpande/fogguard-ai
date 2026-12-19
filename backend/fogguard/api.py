@@ -3,7 +3,11 @@
 Routes (HTTP API):
   GET  /health
   GET  /timetable
-  POST /trips                       create a trip (optionally with a replay scenario)
+  GET  /stations?q=                 search the all-India station index
+  GET  /trains/between?from=&to=&date=   real services (RailRadar), cached
+  GET  /rail/status                 live-data configuration and daily budget
+  POST /trips                       create a trip: demo (replay/manual) or {"mode": "live", ...}
+  POST /trips/{id}/refresh          live trips: fetch weather + running status now
   GET  /trips/{id}
   POST /trips/{id}/events           push a train / weather / cancellation / preference / approve event
   POST /trips/{id}/replay/next      deliver the next replay event (demo clock)
@@ -17,7 +21,9 @@ import os
 import re
 import time
 
-from . import agents, data_access as da, engine
+from urllib.parse import parse_qs
+
+from . import agents, data_access as da, engine, rail
 from .store import ConflictError, get_store
 
 log = logging.getLogger("fogguard")
@@ -76,7 +82,33 @@ def api_handler(event, context=None):
         if path == "/eval" and method == "GET":
             from . import evaluation
             return _resp(200, evaluation.run())
+        query = {k: v[0] for k, v in parse_qs(event.get("rawQueryString") or "").items()}
+        query.update(event.get("queryStringParameters") or {})
+        if path == "/stations" and method == "GET":
+            return _resp(200, da.search_stations(query.get("q", "")))
+        if path == "/rail/status" and method == "GET":
+            return _resp(200, rail.usage())
+        if path == "/trains/between" and method == "GET":
+            try:
+                rows = rail.trains_between(query["from"], query["to"], query["date"])
+            except KeyError as e:
+                return _resp(400, {"error": f"Missing query parameter {e.args[0]}"})
+            except rail.RailError as e:
+                return _resp(503 if e.code in ("NOT_CONFIGURED", "BUDGET", "NETWORK") else 502,
+                             {"error": str(e), "code": e.code})
+            return _resp(200, {"from": query["from"].upper(), "to": query["to"].upper(), "date": query["date"],
+                               "trains": rows})
         if path == "/trips" and method == "POST":
+            if body.get("mode") == "live":
+                from . import livetrip
+                try:
+                    spec = livetrip.build_spec(body)
+                except rail.RailError as e:
+                    return _resp(503, {"error": str(e), "code": e.code})
+                trip = engine.create_trip(spec)
+                get_store().put(trip)
+                trip, _ = _refresh(trip["trip_id"], force=True)
+                return _resp(201, trip)
             trip = engine.create_trip(body)
             get_store().put(trip)
             return _resp(201, trip)
@@ -90,6 +122,9 @@ def api_handler(event, context=None):
                 return _resp(200, {"result": res, "trip": trip})
             if sub == "/replay/next" and method == "POST":
                 trip, res = _mutate(trip_id, engine.replay_next)
+                return _resp(200, {"result": res, "trip": trip})
+            if sub == "/refresh" and method == "POST":
+                trip, res = _refresh(trip_id, force=bool(body.get("force", True)))
                 return _resp(200, {"result": res, "trip": trip})
             if sub == "/live/weather" and method == "POST":
                 return _live_weather(trip_id)
@@ -126,6 +161,32 @@ def _live_weather(trip_id: str) -> dict:
     return _resp(200, {"result": res, "trip": trip})
 
 
+def _refresh(trip_id: str, force: bool = False):
+    """Live trips: fetch what is due outside the lock, then apply the events in one write."""
+    from . import livetrip
+    trip = _load(trip_id)
+    if trip.get("mode") != "live":
+        raise engine.TripError("Only live trips can be refreshed; demo trips use replay or manual events.")
+    events, lv = livetrip.collect(trip, force=force)
+    from datetime import datetime
+    from . import timeutil as tu
+    now = tu.iso(datetime.now(tu.IST))
+
+    def apply(t):
+        t["live"] = {**(t.get("live") or {}), **lv}
+        res = {"outcome": "noop", "summary": "", "actions": []}
+        summaries = []
+        for ev in events:
+            r = engine.process_event(t, ev, at=now)
+            if r["outcome"] in ("applied", "ended"):
+                summaries.append(r["summary"])
+            res = {**r, "actions": res["actions"] + r.get("actions", [])}
+        res["summary"] = "; ".join(summaries) or res["summary"]
+        res["live"] = {k: lv.get(k) for k in ("error", "next_poll_note", "polls")}
+        return res
+    return _mutate(trip_id, apply)
+
+
 def feed_handler(event, context=None):
     """EventBridge rule target: detail = {trip_id, event:{...}} from a train/weather feed."""
     detail = event.get("detail", {})
@@ -148,6 +209,13 @@ def scheduler_handler(event, context=None):
     for trip_id in get_store().active_trip_ids():
         trip = _load(trip_id)
         if trip.get("replay"):  # demo trips run on the replay clock only
+            continue
+        if trip.get("mode") == "live":
+            try:
+                _, res = _refresh(trip_id)
+                out.append({"trip_id": trip_id, **{k: res.get(k) for k in ("outcome", "summary", "actions")}})
+            except Exception:
+                log.exception("live refresh failed for %s", trip_id)
             continue
         st = trip["interchange"]
         if live_weather and st not in weather_cache:

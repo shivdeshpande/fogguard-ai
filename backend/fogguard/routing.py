@@ -9,20 +9,22 @@ from . import risk as rk
 from . import timeutil as tu
 
 
-def onward_candidates(interchange: str, destination: str, service_date: str) -> list[dict]:
+def onward_candidates(interchange: str, destination: str, service_date: str,
+                      trains: list[dict] | None = None) -> list[dict]:
     day = tu.day_name(service_date)
     out = []
-    for t in da.timetable()["trains"]:
+    for t in trains if trains is not None else da.timetable()["trains"]:
         if t["from"] != interchange or t["to"] != destination:
             continue
         out.append({**t, "runs_today": day in t["days"]})
-    return sorted(out, key=lambda t: t["dep"])
+    return sorted(out, key=lambda t: tu.parse(t["dep"], service_date))
 
 
 def rank_alternatives(*, interchange: str, destination: str, service_date: str, now: datetime,
                       eta: datetime, sigma_min: float, transfer_min: float,
                       cancelled: set[str], priority: str = "safest", max_risk: float = 0.2,
-                      transfer_sigma_min: float = 0.0, dep_delays: dict | None = None) -> list[dict]:
+                      transfer_sigma_min: float = 0.0, dep_delays: dict | None = None,
+                      trains: list[dict] | None = None) -> list[dict]:
     """Score every onward service; return them ranked, with a decision label each.
 
     Excludes services that are cancelled, already departed, or do not run today.
@@ -30,7 +32,7 @@ def rank_alternatives(*, interchange: str, destination: str, service_date: str, 
     services (risk <= max_risk) by arrival only.
     """
     rows = []
-    for t in onward_candidates(interchange, destination, service_date):
+    for t in onward_candidates(interchange, destination, service_date, trains):
         sched_dep = tu.parse(t["dep"], service_date)
         arr = tu.parse(t["arr"], service_date)
         if arr < sched_dep:  # overnight rollover

@@ -22,4 +22,8 @@ export const api = {
   evaluation: () => call("GET", "/eval"),
   liveWeather: (id) => call("POST", `/trips/${id}/live/weather`),
   ask: (id, question) => call("POST", `/trips/${id}/ask`, { question }),
+  stations: (q) => call("GET", `/stations?q=${encodeURIComponent(q)}`),
+  between: (from, to, date) => call("GET", `/trains/between?from=${from}&to=${to}&date=${date}`),
+  railStatus: () => call("GET", "/rail/status"),
+  refresh: (id, force = true) => call("POST", `/trips/${id}/refresh`, { force }),
 };

@@ -134,16 +134,17 @@ def plan_wait(*, station: str, eta: datetime, transfer_min: float, departure: da
     dest_hi = {"Chandigarh": "चंडीगढ़", "New Delhi": "नई दिल्ली", "Jaipur": "जयपुर"}.get(destination_name, destination_name)
     eta_txt = f", reaching {destination_name} around {tu.hhmm(dest_arrival)}" if dest_arrival else ""
     eta_hi = f", लगभग {tu.hhmm(dest_arrival)} बजे {dest_hi} पहुँचेंगे" if dest_arrival else ""
+    foggy = visibility_m is not None and visibility_m < 1000
     if replanned:
-        family_message = (f"Running late due to fog. Missed the planned connection, now taking {train_name or 'a later train'}"
-                          f"{eta_txt}. FogGuard is tracking the journey.")
-        family_message_hi = (f"कोहरे के कारण देर हो रही है। पहली योजना वाली ट्रेन छूट गई, अब {train_name or 'बाद की ट्रेन'} से जा रहे हैं"
-                             f"{eta_hi}। FogGuard यात्रा पर नज़र रख रहा है।")
+        family_message = (f"Running late{' due to fog' if foggy else ''}, so I won't make my planned connection. "
+                          f"Now taking {train_name or 'a later train'}{eta_txt}. FogGuard is tracking the journey.")
+        family_message_hi = (f"{'कोहरे के कारण ' if foggy else ''}देर हो रही है, इसलिए पहली योजना वाली ट्रेन नहीं मिल पाएगी। "
+                             f"अब {train_name or 'बाद की ट्रेन'} से जा रहे हैं{eta_hi}। FogGuard यात्रा पर नज़र रख रहा है।")
     else:
-        family_message = (f"On track for my connection {train_name}{eta_txt}. Some fog delays on the way; "
-                          "FogGuard is tracking the journey.")
-        family_message_hi = (f"कनेक्शन {train_name} समय पर पकड़ने की उम्मीद है{eta_hi}। रास्ते में कोहरे से थोड़ी देरी है; "
-                             "FogGuard यात्रा पर नज़र रख रहा है।")
+        family_message = (f"On track for my connection {train_name}{eta_txt}."
+                          f"{' Some fog delays on the way;' if foggy else ''} FogGuard is tracking the journey.")
+        family_message_hi = (f"कनेक्शन {train_name} समय पर पकड़ने की उम्मीद है{eta_hi}।"
+                             f"{' रास्ते में कोहरे से थोड़ी देरी है;' if foggy else ''} FogGuard यात्रा पर नज़र रख रहा है।")
     return {
         "station": station,
         "station_name": da.station_name(station),

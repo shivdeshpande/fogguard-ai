@@ -87,3 +87,13 @@ details summary { cursor: pointer; color: var(--muted); margin-top: 8px; }
 .family { background: var(--card2); border-radius: 10px; padding: 10px; margin: 10px 0; }
 .answer { background: var(--card2); border-left: 3px solid var(--accent2); padding: 8px 10px; border-radius: 8px; margin-top: 8px; }
 @media (max-width: 900px) { .cols, .riskrow { grid-template-columns: 1fr; } .tiles { grid-template-columns: repeat(2, 1fr); } }
+
+/* live mode */
+.tabs { display: flex; gap: 4px; }
+.tab { background: transparent; border: 1px solid var(--line, #2a3340); color: inherit; padding: 4px 10px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+.tab.on { background: var(--accent, #4fd1c5); color: #071018; border-color: transparent; font-weight: 600; }
+.livepill { background: rgba(72, 199, 116, 0.15); color: #48c774; border: 1px solid rgba(72, 199, 116, 0.4); }
+.picker { position: relative; }
+.opts { position: absolute; z-index: 5; top: 100%; left: 0; right: 0; max-height: 240px; overflow: auto; background: var(--card, #121821); border: 1px solid var(--line, #2a3340); border-radius: 6px; }
+.opt { padding: 6px 8px; cursor: pointer; font-size: 13px; }
+.opt:hover { background: rgba(255, 255, 255, 0.06); }

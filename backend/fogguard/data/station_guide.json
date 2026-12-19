@@ -1,19 +1,148 @@
 {
-  "_note": "ILLUSTRATIVE station guide for the demo. Walking times and facilities are approximate placeholders; the concierge always tells the passenger to verify on site.",
+  "_note": "ILLUSTRATIVE station guide for the demo. Walking times and facilities are approximate placeholders; the concierge always tells the passenger to verify on site. '_default' lists typical facilities for stations without a guide; always verify on site.",
   "NDLS": {
     "in_station": [
-      {"id": "lounge",   "name": "Executive waiting lounge",  "kind": "rest",    "walk_min": 5,  "min_stay": 15, "cost": "paid",  "night_ok": true,  "notes": "Seating, charging points, washrooms"},
-      {"id": "waiting",  "name": "General waiting hall",      "kind": "rest",    "walk_min": 4,  "min_stay": 10, "cost": "free",  "night_ok": true,  "notes": "Free seating near the main concourse"},
-      {"id": "foodcourt","name": "Concourse food court",      "kind": "food",    "walk_min": 4,  "min_stay": 25, "cost": "low",   "night_ok": true,  "veg": true, "nonveg": true, "notes": "Hot breakfast, tea, packed meals"},
-      {"id": "vegthali", "name": "Vegetarian refreshment room","kind": "food",   "walk_min": 6,  "min_stay": 30, "cost": "low",   "night_ok": false, "veg": true, "nonveg": false, "notes": "Thali and snacks"},
-      {"id": "retiring", "name": "Retiring rooms (hourly)",   "kind": "sleep",   "walk_min": 8,  "min_stay": 90, "cost": "paid",  "night_ok": true,  "notes": "Book at the enquiry counter, subject to availability"},
-      {"id": "cloak",    "name": "Cloak room",                "kind": "luggage", "walk_min": 6,  "min_stay": 5,  "cost": "low",   "night_ok": true,  "notes": "Leave heavy bags before stepping out"},
-      {"id": "pharmacy", "name": "Station pharmacy kiosk",    "kind": "essentials","walk_min": 5,"min_stay": 5,  "cost": "low",   "night_ok": true,  "notes": "Basic medicines, masks for smog"}
+      {
+        "id": "lounge",
+        "name": "Executive waiting lounge",
+        "kind": "rest",
+        "walk_min": 5,
+        "min_stay": 15,
+        "cost": "paid",
+        "night_ok": true,
+        "notes": "Seating, charging points, washrooms"
+      },
+      {
+        "id": "waiting",
+        "name": "General waiting hall",
+        "kind": "rest",
+        "walk_min": 4,
+        "min_stay": 10,
+        "cost": "free",
+        "night_ok": true,
+        "notes": "Free seating near the main concourse"
+      },
+      {
+        "id": "foodcourt",
+        "name": "Concourse food court",
+        "kind": "food",
+        "walk_min": 4,
+        "min_stay": 25,
+        "cost": "low",
+        "night_ok": true,
+        "veg": true,
+        "nonveg": true,
+        "notes": "Hot breakfast, tea, packed meals"
+      },
+      {
+        "id": "vegthali",
+        "name": "Vegetarian refreshment room",
+        "kind": "food",
+        "walk_min": 6,
+        "min_stay": 30,
+        "cost": "low",
+        "night_ok": false,
+        "veg": true,
+        "nonveg": false,
+        "notes": "Thali and snacks"
+      },
+      {
+        "id": "retiring",
+        "name": "Retiring rooms (hourly)",
+        "kind": "sleep",
+        "walk_min": 8,
+        "min_stay": 90,
+        "cost": "paid",
+        "night_ok": true,
+        "notes": "Book at the enquiry counter, subject to availability"
+      },
+      {
+        "id": "cloak",
+        "name": "Cloak room",
+        "kind": "luggage",
+        "walk_min": 6,
+        "min_stay": 5,
+        "cost": "low",
+        "night_ok": true,
+        "notes": "Leave heavy bags before stepping out"
+      },
+      {
+        "id": "pharmacy",
+        "name": "Station pharmacy kiosk",
+        "kind": "essentials",
+        "walk_min": 5,
+        "min_stay": 5,
+        "cost": "low",
+        "night_ok": true,
+        "notes": "Basic medicines, masks for smog"
+      }
     ],
     "nearby": [
-      {"id": "paharganj",  "name": "Main Bazaar, Paharganj",   "kind": "food",    "walk_min": 10, "min_stay": 40, "veg": true, "nonveg": true, "notes": "Street food and quick meals, busy in mornings"},
-      {"id": "cp",         "name": "Connaught Place",          "kind": "explore", "walk_min": 25, "min_stay": 60, "veg": true, "nonveg": true, "notes": "Cafes and the central park, metro one stop away"},
-      {"id": "railmuseum", "name": "Heritage walk around Ajmeri Gate side", "kind": "explore", "walk_min": 12, "min_stay": 40, "notes": "Short walk, good for stretching legs"}
+      {
+        "id": "paharganj",
+        "name": "Main Bazaar, Paharganj",
+        "kind": "food",
+        "walk_min": 10,
+        "min_stay": 40,
+        "veg": true,
+        "nonveg": true,
+        "notes": "Street food and quick meals, busy in mornings"
+      },
+      {
+        "id": "cp",
+        "name": "Connaught Place",
+        "kind": "explore",
+        "walk_min": 25,
+        "min_stay": 60,
+        "veg": true,
+        "nonveg": true,
+        "notes": "Cafes and the central park, metro one stop away"
+      },
+      {
+        "id": "railmuseum",
+        "name": "Heritage walk around Ajmeri Gate side",
+        "kind": "explore",
+        "walk_min": 12,
+        "min_stay": 40,
+        "notes": "Short walk, good for stretching legs"
+      }
     ]
+  },
+  "_default": {
+    "in_station": [
+      {
+        "id": "waiting",
+        "name": "Waiting hall / waiting room",
+        "kind": "rest",
+        "walk_min": 4,
+        "min_stay": 10,
+        "cost": "free",
+        "night_ok": true,
+        "notes": "Most major stations have one near platform 1; ask at enquiry"
+      },
+      {
+        "id": "refresh",
+        "name": "Station refreshment stall",
+        "kind": "food",
+        "walk_min": 3,
+        "min_stay": 20,
+        "cost": "low",
+        "night_ok": true,
+        "veg": true,
+        "nonveg": false,
+        "notes": "Tea, snacks, packed meals"
+      },
+      {
+        "id": "cloak",
+        "name": "Cloak room (if available)",
+        "kind": "luggage",
+        "walk_min": 5,
+        "min_stay": 5,
+        "cost": "low",
+        "night_ok": true,
+        "notes": "Leave heavy bags before stepping out"
+      }
+    ],
+    "nearby": []
   }
 }

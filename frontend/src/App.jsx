@@ -26,6 +26,8 @@ export default function App() {
   const [lang, setLang] = useState("en");
   const [playing, setPlaying] = useState(false);
   const [showEval, setShowEval] = useState(false);
+  const [mode, setMode] = useState("live");
+  const [liveSpec, setLiveSpec] = useState(null);
   const tripRef = useRef(null);
   tripRef.current = trip;
 
@@ -38,6 +40,7 @@ export default function App() {
     if (q.get("lang") === "hi") setLang("hi");
     if (q.get("eval") === "1") setShowEval(true);
     if (q.get("scenario")) {
+      setMode("demo");
       (async () => {
         try {
           let t = await api.createTrip({ ...DEFAULT_SPEC, scenario: q.get("scenario") });
@@ -87,10 +90,31 @@ export default function App() {
     setLast(r.result);
   });
   const start = () => run(async () => {
-    const t = await api.createTrip({ ...spec, scenario: spec.scenario || undefined });
+    const { scenario, inbound_train, onward_train, ...prefs } = spec;
+    const body = mode === "live"
+      ? { ...prefs, ...liveSpec, mode: "live" }
+      : { ...spec, scenario: scenario || undefined };
+    const t = await api.createTrip(body);
     setTrip(t);
     setLast(null);
   });
+  const refresh = () => run(async () => {
+    const r = await api.refresh(trip.trip_id, true);
+    setTrip(r.trip);
+    setLast(r.result);
+  });
+
+  // Live trips: let the server poll on its own schedule; we re-check every 2 minutes.
+  useEffect(() => {
+    if (trip?.mode !== "live" || trip.status === "ended") return;
+    const id = setInterval(async () => {
+      try {
+        const r = await api.refresh(tripRef.current.trip_id, false);
+        setTrip(r.trip);
+      } catch (e) { /* keep showing the last state */ }
+    }, 120000);
+    return () => clearInterval(id);
+  }, [trip?.trip_id, trip?.mode, trip?.status]);
   const next = () => run(async () => {
     const r = await api.replayNext(trip.trip_id);
     setTrip(r.trip);
@@ -113,50 +137,53 @@ export default function App() {
           <button className="small-btn" onClick={() => setShowEval(!showEval)}>{showEval ? "Hide evaluation" : "Evaluation"}</button>
           <button className="small-btn" onClick={() => setLang(lang === "en" ? "hi" : "en")}>{lang === "en" ? "हिंदी" : "English"}</button>
           {health && <span className="pill">{health.llm ? `Agents: Bedrock (${health.model})` : "Agents: offline templates"}</span>}
-          {trip && <span className="pill clock">Demo clock {hhmm(trip.clock)} IST</span>}
-          <span className="pill warnpill">{trip?.replay ? "SIMULATED JOURNEY" : "LIVE / MANUAL"}</span>
+          {trip && <span className="pill clock">{trip.mode === "live" ? "Now" : "Demo clock"} {hhmm(trip.clock)} IST</span>}
+          {trip?.mode === "live"
+            ? <span className="pill livepill">● LIVE · {trip.live?.provider}</span>
+            : <span className="pill warnpill">{trip?.replay ? "SIMULATED JOURNEY" : trip ? "MANUAL EVENTS" : "FOGGUARD"}</span>}
         </div>
       </header>
       {err && <div className="error">{err}</div>}
       {showEval && <Evaluation />}
       {!trip ? (
-        <Setup tt={tt} spec={spec} setSpec={setSpec} onStart={start} busy={busy} scenarios={scenarios} />
+        <Setup tt={tt} spec={spec} setSpec={setSpec} onStart={start} busy={busy} scenarios={scenarios}
+          mode={mode} setMode={setMode} liveSpec={liveSpec} setLiveSpec={setLiveSpec} setErr={setErr} />
       ) : (
         <Dashboard trip={trip} last={last} busy={busy} onNext={next} onSend={send} tt={tt} lang={lang}
-          onLive={live} playing={playing} setPlaying={setPlaying}
+          onLive={live} onRefresh={refresh} playing={playing} setPlaying={setPlaying}
           total={scenarios.find((s) => s.id === trip.replay?.scenario)?.events ?? 0}
           onReset={() => { setPlaying(false); setTrip(null); setLast(null); }} />
       )}
       <footer className="muted small">
-        Illustrative timetable and delay model for demonstration. Verify services on NTES / station enquiry. FogGuard never books or cancels tickets.
+        {trip?.mode === "live" || (!trip && mode === "live")
+          ? "Live services and running status from RailRadar (crowd-sourced GPS), weather from Open-Meteo, stations from the open Indian Railways dataset. Verify on NTES / station enquiry. FogGuard never books or cancels tickets."
+          : "Demo mode: illustrative timetable and replayed events. Verify services on NTES / station enquiry. FogGuard never books or cancels tickets."}
       </footer>
     </div>
   );
 }
 
-function Setup({ tt, spec, setSpec, onStart, busy, scenarios }) {
-  if (!tt) return <div className="card">Loading timetable…</div>;
-  const inbound = tt.trains.filter((t) => t.to === "NDLS");
-  const onward = tt.trains.filter((t) => t.from === "NDLS");
+function Setup({ tt, spec, setSpec, onStart, busy, scenarios, mode, setMode, liveSpec, setLiveSpec, setErr }) {
   const set = (k, v) => setSpec({ ...spec, [k]: v });
   const setPref = (k, v) => setSpec({ ...spec, prefs: { ...spec.prefs, [k]: v } });
   return (
     <section className="card setup">
-      <div className="step">01 / PLAN</div>
-      <h1>Start with a two-leg journey</h1>
-      <p className="muted">The agent stores the itinerary, preferences and transfer constraints, then keeps watching as events arrive.</p>
+      <div className="row between">
+        <div className="step">01 / PLAN</div>
+        <div className="tabs">
+          <button className={mode === "live" ? "tab on" : "tab"} onClick={() => setMode("live")}>Live journey</button>
+          <button className={mode === "demo" ? "tab on" : "tab"} onClick={() => setMode("demo")}>Demo replay</button>
+        </div>
+      </div>
+      <h1>{mode === "live" ? "Track a real two-train journey" : "Replay the fog storyboard"}</h1>
+      <p className="muted">{mode === "live"
+        ? "Pick real trains. FogGuard watches the first train's running status and the fog at your change station, and replans the second leg before you miss it."
+        : "Illustrative trains and scripted events, for demos and recordings."}</p>
+      {mode === "live"
+        ? <LiveFields liveSpec={liveSpec} setLiveSpec={setLiveSpec} setErr={setErr} />
+        : <DemoFields tt={tt} spec={spec} set={set} scenarios={scenarios} />}
       <div className="grid3">
         <label>Passenger<input value={spec.passenger_name} onChange={(e) => set("passenger_name", e.target.value)} /></label>
-        <label>Leg 1 (to New Delhi)
-          <select value={spec.inbound_train} onChange={(e) => set("inbound_train", e.target.value)}>
-            {inbound.map((t) => <option key={t.id} value={t.id}>{t.name} · {t.dep}→{t.arr}</option>)}
-          </select>
-        </label>
-        <label>Leg 2 (to Chandigarh)
-          <select value={spec.onward_train} onChange={(e) => set("onward_train", e.target.value)}>
-            {onward.map((t) => <option key={t.id} value={t.id}>{t.name} · {t.dep}→{t.arr}</option>)}
-          </select>
-        </label>
         <label>Platform transfer (min)<input type="number" min="0" max="120" value={spec.transfer_min} onChange={(e) => set("transfer_min", Number(e.target.value))} /></label>
         <label>Priority
           <select value={spec.priority} onChange={(e) => set("priority", e.target.value)}>
@@ -190,19 +217,147 @@ function Setup({ tt, spec, setSpec, onStart, busy, scenarios }) {
             <option value="en">English first</option><option value="hi">हिंदी पहले (Hindi first)</option>
           </select>
         </label>
-        <label>Mode
-          <select value={spec.scenario} onChange={(e) => set("scenario", e.target.value)}>
-            {scenarios.map((s) => <option key={s.id} value={s.id}>Replay: {s.title}</option>)}
-            <option value="">Manual events / live feeds</option>
-          </select>
-        </label>
       </div>
-      <button className="primary" disabled={busy} onClick={onStart}>Start monitoring</button>
+      <button className="primary" disabled={busy || (mode === "live" && !liveSpec?.onward_train)} onClick={onStart}>
+        {mode === "live" ? "Start live monitoring" : "Start replay"}
+      </button>
     </section>
   );
 }
 
-function Dashboard({ trip, last, busy, onNext, onSend, onReset, tt, lang, onLive, playing, setPlaying, total }) {
+function DemoFields({ tt, spec, set, scenarios }) {
+  if (!tt) return <div className="muted small">Loading timetable…</div>;
+  const inbound = tt.trains.filter((t) => t.to === "NDLS");
+  const onward = tt.trains.filter((t) => t.from === "NDLS");
+  return (
+    <div className="grid3">
+      <label>Leg 1 (to New Delhi)
+        <select value={spec.inbound_train} onChange={(e) => set("inbound_train", e.target.value)}>
+          {inbound.map((t) => <option key={t.id} value={t.id}>{t.name} · {t.dep}→{t.arr}</option>)}
+        </select>
+      </label>
+      <label>Leg 2 (to Chandigarh)
+        <select value={spec.onward_train} onChange={(e) => set("onward_train", e.target.value)}>
+          {onward.map((t) => <option key={t.id} value={t.id}>{t.name} · {t.dep}→{t.arr}</option>)}
+        </select>
+      </label>
+      <label>Events
+        <select value={spec.scenario} onChange={(e) => set("scenario", e.target.value)}>
+          {scenarios.map((s) => <option key={s.id} value={s.id}>Replay: {s.title}</option>)}
+          <option value="">Manual events only</option>
+        </select>
+      </label>
+    </div>
+  );
+}
+
+function StationPicker({ label, value, onPick }) {
+  const [text, setText] = useState(value ? `${value.name} (${value.code})` : "");
+  const [opts, setOpts] = useState([]);
+  useEffect(() => {
+    if (text.length < 2 || (value && text === `${value.name} (${value.code})`)) { setOpts([]); return; }
+    const id = setTimeout(() => api.stations(text).then(setOpts).catch(() => setOpts([])), 200);
+    return () => clearTimeout(id);
+  }, [text]);
+  return (
+    <label className="picker">{label}
+      <input value={text} placeholder="Station name or code" onChange={(e) => { setText(e.target.value); onPick(null); }} />
+      {opts.length > 0 && (
+        <div className="opts">
+          {opts.map((o) => (
+            <div key={o.code} className="opt" onMouseDown={() => { onPick(o); setText(`${o.name} (${o.code})`); setOpts([]); }}>
+              <b>{o.code}</b> {o.name} <span className="muted tiny">{o.state}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </label>
+  );
+}
+
+// Server timestamps are IST ISO strings ("2026-12-20T09:15+05:30"), so date/hour can be read directly.
+const fmtTrain = (t) => `${t.number} ${t.name} · ${t.dep.slice(11, 16)} → ${t.arr.slice(11, 16)}${t.arr.slice(0, 10) !== t.dep.slice(0, 10) ? " (+1)" : ""}`;
+const istDate = (d) => new Date(new Date(d).getTime() + 5.5 * 3600000).toISOString().slice(0, 10);
+
+function LiveFields({ liveSpec, setLiveSpec, setErr }) {
+  const [a, setA] = useState(null);
+  const [b, setB] = useState(null);
+  const [c, setC] = useState(null);
+  const [date, setDate] = useState(istDate(Date.now()));
+  const [leg1, setLeg1] = useState(null);
+  const [leg2, setLeg2] = useState(null);
+  const [pick1, setPick1] = useState("");
+  const [pick2, setPick2] = useState("");
+  const [status, setStatus] = useState(null);
+  const [loading, setLoading] = useState(false);
+  useEffect(() => { api.railStatus().then(setStatus).catch(() => {}); }, []);
+  useEffect(() => { setLeg1(null); setLeg2(null); setPick1(""); setPick2(""); setLiveSpec(null); }, [a?.code, b?.code, c?.code, date]);
+
+  const find = async () => {
+    setLoading(true); setErr("");
+    try {
+      const r = await api.between(a.code, b.code, date);
+      setLeg1(r.trains);
+      if (!r.trains.length) setErr(`No trains found ${a.code} → ${b.code} on ${date}.`);
+    } catch (e) { setErr(e.message); } finally { setLoading(false); api.railStatus().then(setStatus).catch(() => {}); }
+  };
+  const chooseLeg1 = async (num) => {
+    setPick1(num); setPick2(""); setLiveSpec(null); setLeg2(null);
+    const t = leg1.find((x) => x.number === num);
+    if (!t) return;
+    setLoading(true); setErr("");
+    try {
+      const day = t.arr.slice(0, 10);
+      const r = await api.between(b.code, c.code, day);
+      let rows = r.trains.filter((x) => new Date(x.dep) > new Date(t.arr));
+      if (Number(t.arr.slice(11, 13)) >= 15) {
+        const next = istDate(new Date(`${day}T12:00+05:30`).getTime() + 86400000);
+        const r2 = await api.between(b.code, c.code, next);
+        const seen = new Set(rows.map((x) => x.number));
+        rows = rows.concat(r2.trains.map((x) => ({ ...x, id: seen.has(x.number) ? `${x.number}+1` : x.number })));
+      }
+      setLeg2(rows);
+      if (!rows.length) setErr(`No ${b.code} → ${c.code} trains after ${hhmm(t.arr)}.`);
+    } catch (e) { setErr(e.message); } finally { setLoading(false); api.railStatus().then(setStatus).catch(() => {}); }
+  };
+  const chooseLeg2 = (id) => {
+    setPick2(id);
+    setLiveSpec(id ? { origin: a.code, interchange: b.code, destination: c.code, date, inbound_train: pick1, onward_train: id } : null);
+  };
+  return (
+    <>
+      {status && !status.configured && <div className="error">Live rail data is not configured on the server yet (RailRadar API key missing).</div>}
+      <div className="grid3">
+        <StationPicker label="From" value={a} onPick={setA} />
+        <StationPicker label="Change trains at" value={b} onPick={setB} />
+        <StationPicker label="To" value={c} onPick={setC} />
+        <label>Travel date (first train)<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
+        <label>&nbsp;<button disabled={!a || !b || !c || loading} onClick={find}>{loading ? "Searching…" : "Find trains"}</button></label>
+        <div className="small muted">{status ? `Live data: ${status.used_today}/${status.daily_budget} calls today${status.remaining_month != null ? ` · ${status.remaining_month} left this month` : ""}` : ""}</div>
+      </div>
+      {leg1 && (
+        <div className="grid3">
+          <label>Leg 1 · {a.code} → {b.code}
+            <select value={pick1} onChange={(e) => chooseLeg1(e.target.value)}>
+              <option value="">Choose your first train</option>
+              {leg1.map((t) => <option key={t.id} value={t.number}>{fmtTrain(t)}</option>)}
+            </select>
+          </label>
+          {leg2 && (
+            <label>Leg 2 · {b.code} → {c.code}
+              <select value={pick2} onChange={(e) => chooseLeg2(e.target.value)}>
+                <option value="">Choose your connecting train</option>
+                {leg2.map((t) => <option key={t.id} value={t.id}>{fmtTrain(t)}</option>)}
+              </select>
+            </label>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function Dashboard({ trip, last, busy, onNext, onSend, onReset, tt, lang, onLive, onRefresh, playing, setPlaying, total }) {
   const r = trip.risk || {};
   const w = trip.world;
   const plan = trip.plan;
@@ -247,15 +402,15 @@ function Dashboard({ trip, last, busy, onNext, onSend, onReset, tt, lang, onLive
 
           <section className="card">
             <div className="step">PLAN</div>
-            <h2>Ranked alternatives from {tt?.stations?.[trip.interchange]?.name || trip.interchange}</h2>
+            <h2>Ranked alternatives from {trip.names?.[trip.interchange] || trip.interchange}</h2>
             <table>
               <thead><tr><th>Train</th><th>Departure</th><th>Arrival</th><th>Miss risk</th><th>Decision</th></tr></thead>
               <tbody>
                 {trip.alternatives.map((a) => (
                   <tr key={a.train_id} className={a.active ? "active" : a.status !== "open" ? "dim" : ""}>
                     <td>{a.name}<div className="small muted">{a.train_id}</div></td>
-                    <td className={a.status === "cancelled" ? "strike" : ""}>{hhmm(a.dep)}{a.dep_delay_min ? <span className="small bad"> +{a.dep_delay_min}</span> : null}</td>
-                    <td>{hhmm(a.arr)}</td>
+                    <td className={a.status === "cancelled" ? "strike" : ""}>{hhmm(a.dep)}{dayMark(a.dep, trip.legs.inbound.sched_arr)}{a.dep_delay_min ? <span className="small bad"> +{a.dep_delay_min}</span> : null}</td>
+                    <td>{hhmm(a.arr)}{dayMark(a.arr, trip.legs.inbound.sched_arr)}</td>
                     <td style={{ color: a.p_miss == null ? "var(--muted)" : a.p_miss > 0.2 ? "var(--bad)" : "var(--ok)" }}>{pct(a.p_miss)}</td>
                     <td><span className={`tag ${a.decision.toLowerCase().replace(" ", "-")}`}>{a.decision}</span>{a.active && <span className="dot" />}</td>
                   </tr>
@@ -294,6 +449,7 @@ function Dashboard({ trip, last, busy, onNext, onSend, onReset, tt, lang, onLive
             <div className="tiny muted">{trip.narration?.source ? `Source: ${trip.narration.source}` : "Agents speak when the plan or risk changes."}</div>
           </section>
 
+          {trip.mode === "live" && <LivePanel trip={trip} busy={busy} onRefresh={onRefresh} />}
           <Controls trip={trip} busy={busy} onNext={onNext} onSend={onSend} onReset={onReset} last={last} total={total}
             onLive={onLive} playing={playing} setPlaying={setPlaying} />
 
@@ -325,6 +481,13 @@ function Dashboard({ trip, last, busy, onNext, onSend, onReset, tt, lang, onLive
   );
 }
 
+// "+1" when a time falls on a later IST date than the reference (ISO strings carry IST dates).
+function dayMark(t, ref) {
+  if (!t || !ref) return null;
+  const d = Math.round((new Date(t.slice(0, 10)) - new Date(ref.slice(0, 10))) / 86400000);
+  return d > 0 ? <sup className="tiny muted"> +{d}</sup> : null;
+}
+
 function Journey({ trip, planRow }) {
   const leg = trip.legs.inbound;
   const start = new Date(leg.dep).getTime();
@@ -336,7 +499,7 @@ function Journey({ trip, planRow }) {
   return (
     <section className="card journey">
       <div className="row between small">
-        <span className="muted">INBOUND · {leg.name}</span>
+        <span className="muted">INBOUND · {trip.mode === "live" ? `${leg.train_id} ` : ""}{leg.name}</span>
         <span className="accent">CONNECTION · {planRow ? hhmm(planRow.dep) : "—"} {planRow?.name}</span>
       </div>
       <div className="track">
@@ -345,9 +508,9 @@ function Journey({ trip, planRow }) {
         <div className="stop" style={{ left: "0%" }} /><div className="stop" style={{ left: "50%" }} /><div className="stop" style={{ left: "100%" }} />
       </div>
       <div className="row between stations">
-        <div><b>Jaipur</b><div className="small muted">Dep {hhmm(leg.dep)}</div></div>
-        <div className="center"><b>New Delhi</b><div className="small muted">Sched {hhmm(leg.sched_arr)} · ETA {hhmm(trip.risk?.eta)}</div></div>
-        <div className="right"><b>Chandigarh</b><div className="small muted">{planRow ? `Arr ${hhmm(planRow.arr)}` : "—"}</div></div>
+        <div><b>{trip.names?.[trip.origin] || trip.origin}</b><div className="small muted">Dep {hhmm(leg.dep)}</div></div>
+        <div className="center"><b>{trip.names?.[trip.interchange] || trip.interchange}</b><div className="small muted">Sched {hhmm(leg.sched_arr)} · ETA {hhmm(trip.risk?.eta)}</div></div>
+        <div className="right"><b>{trip.names?.[trip.destination] || trip.destination}</b><div className="small muted">{planRow ? <>Arr {hhmm(planRow.arr)}{dayMark(planRow.arr, leg.dep)}</> : "—"}</div></div>
       </div>
     </section>
   );
@@ -428,8 +591,8 @@ function Controls({ trip, busy, onNext, onSend, onReset, last, total, onLive, pl
         </div>
       )}
       {last && <div className={`small lastres ${last.outcome}`}><b>{last.outcome.replace("_", " ")}</b>: {last.summary}{last.latency_ms != null && <span className="muted"> · {last.latency_ms} ms</span>}</div>}
-      <details open={!trip.replay}>
-        <summary className="small">Inject an event (as a live feed would)</summary>
+      <details open={!trip.replay && trip.mode !== "live"}>
+        <summary className="small">{trip.mode === "live" ? "Report manually (if live data is missing or wrong)" : "Inject an event (as a live feed would)"}</summary>
         <div className="inject">
           <div className="row gap"><span className="small">Inbound delay</span><input type="number" value={delay} onChange={(e) => setDelay(Number(e.target.value))} /><button disabled={busy || ended} onClick={() => onSend({ type: "train_status", source: "train", payload: { train_id: trip.legs.inbound.train_id, delay_min: delay } })}>Send</button></div>
           <div className="row gap"><span className="small">Visibility (m)</span><input type="number" value={vis} onChange={(e) => setVis(Number(e.target.value))} /><button disabled={busy || ended} onClick={() => onSend({ type: "weather", source: "weather", payload: { station: trip.interchange, visibility_m: vis } })}>Send</button></div>
@@ -437,12 +600,36 @@ function Controls({ trip, busy, onNext, onSend, onReset, last, total, onLive, pl
             <select value={cancel} onChange={(e) => setCancel(e.target.value)}><option value="">choose train</option>{open.map((a) => <option key={a.train_id} value={a.train_id}>{a.train_id}</option>)}</select>
             <button disabled={busy || ended || !cancel} onClick={() => onSend({ type: "cancellation", source: "service", payload: { train_id: cancel } })}>Send</button></div>
           <div className="row gap"><span className="small">Transfer (min)</span><input type="number" value={transfer} onChange={(e) => setTransfer(Number(e.target.value))} /><button disabled={busy || ended} onClick={() => onSend({ type: "preference", source: "passenger", payload: { transfer_min: transfer } })}>Update</button></div>
-          <div className="row gap"><button disabled={busy || ended} onClick={() => onSend({ type: "clock", source: "clock", at: new Date(new Date(trip.clock).getTime() + 15 * 60000).toISOString() })}>+15 min clock</button>
+          <div className="row gap">{trip.mode !== "live" && <button disabled={busy || ended} onClick={() => onSend({ type: "clock", source: "clock", at: new Date(new Date(trip.clock).getTime() + 15 * 60000).toISOString() })}>+15 min clock</button>}
             <button disabled={busy || ended} onClick={() => onSend({ type: "arrived", source: "train", payload: { train_id: trip.legs.inbound.train_id, station: trip.interchange } })}>Inbound arrived now</button></div>
           <div className="row gap"><button disabled={busy || ended} onClick={onLive}>Fetch live visibility (Open-Meteo)</button></div>
           {!trip.replay && <button onClick={onReset}>New trip</button>}
         </div>
       </details>
+    </section>
+  );
+}
+
+function LivePanel({ trip, busy, onRefresh }) {
+  const lv = trip.live || {};
+  const st = lv.last || {};
+  return (
+    <section className="card">
+      <div className="row between">
+        <div className="step">LIVE FEED · {lv.provider}</div>
+        <button className="small-btn" disabled={busy || trip.status === "ended"} onClick={onRefresh}>Refresh now</button>
+      </div>
+      <div className="small">
+        {st.state === "not_started" ? `${trip.legs.inbound.train_id} has not started yet.`
+          : st.state === "arrived" ? `${trip.legs.inbound.train_id} reached ${trip.names?.[trip.interchange]}.`
+          : st.current?.name ? `${trip.legs.inbound.train_id} last seen near ${st.current.name}${st.delay_min != null ? `, ${st.delay_min >= 0 ? "+" : ""}${Math.round(st.delay_min)} min` : ""}${st.ts ? ` (${hhmm(st.ts)})` : ""}.`
+          : "Waiting for the first running-status report."}
+      </div>
+      {lv.error && <div className="small bad">{lv.error}</div>}
+      <div className="tiny muted">
+        {lv.last_poll ? `Last checked ${hhmm(lv.last_poll)} · ` : ""}{lv.next_poll_note || ""}{lv.polls != null ? ` · ${lv.polls} live checks` : ""}
+      </div>
+      <div className="tiny muted">Checks every 40 → 20 → 10 min as the train nears {trip.names?.[trip.interchange]}; weather every 20 min. The server keeps watching when this page is closed.</div>
     </section>
   );
 }

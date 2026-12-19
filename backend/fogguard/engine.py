@@ -31,10 +31,12 @@ def create_trip(spec: dict) -> dict:
     """spec: inbound_train, onward_train, service_date?, transfer_min?, priority?, max_risk?,
     prefs?, passenger_name?, start_clock?, scenario?"""
     tt = da.timetable()
+    catalog = spec.get("catalog")  # live trips: real services from rail.py; demo trips: bundled timetable
+    holder = {"catalog": catalog}
     service_date = spec.get("service_date") or tt["service_date"]
     try:
-        inbound = da.train(spec.get("inbound_train", "IN-0545"))
-        onward = da.train(spec.get("onward_train", "OUT-0910"))
+        inbound = da.train(spec.get("inbound_train", "IN-0545"), holder)
+        onward = da.train(spec.get("onward_train", "OUT-0910"), holder)
     except KeyError as e:
         raise TripError(str(e)) from e
     if inbound["to"] != onward["from"]:
@@ -50,7 +52,10 @@ def create_trip(spec: dict) -> dict:
     start_clock = spec.get("start_clock")
     if scenario and not start_clock:
         start_clock = da.scenario(scenario)["start_clock"]
-    clock = tu.parse(start_clock) if start_clock else tu.add_min(tu.parse(inbound["dep"], service_date), 30)
+    if spec.get("mode") == "live":
+        clock = datetime.now(tu.IST).replace(second=0, microsecond=0)
+    else:
+        clock = tu.parse(start_clock) if start_clock else tu.add_min(tu.parse(inbound["dep"], service_date), 30)
 
     transfer = float(spec.get("transfer_min", 15))
     if not 0 <= transfer <= 120:
@@ -58,6 +63,9 @@ def create_trip(spec: dict) -> dict:
     trip = {
         "trip_id": spec.get("trip_id") or "trip-" + uuid.uuid4().hex[:8],
         "rev": 0,
+        "mode": spec.get("mode", "demo"),
+        "catalog": catalog,
+        "live": spec.get("live"),
         "status": "monitoring",
         "service_date": service_date,
         "clock": tu.iso(clock),
@@ -69,6 +77,7 @@ def create_trip(spec: dict) -> dict:
             "max_risk": float(spec.get("max_risk", 0.2)),
             "prefs": spec.get("prefs", {}),
         },
+        "names": {c: da.station_name(c) for c in (inbound["from"], inbound["to"], onward["to"])},
         "origin": inbound["from"],
         "interchange": inbound["to"],
         "destination": onward["to"],
@@ -220,7 +229,7 @@ def _rank(trip: dict, eta, sigma) -> list[dict]:
         interchange=trip["interchange"], destination=trip["destination"], service_date=trip["service_date"],
         now=tu.parse(trip["clock"]), eta=eta, sigma_min=sigma, transfer_min=p["transfer_min"],
         cancelled=set(w["cancelled"]), priority=p["priority"], max_risk=p["max_risk"],
-        transfer_sigma_min=p["transfer_sigma_min"], dep_delays=w["dep_delays"])
+        transfer_sigma_min=p["transfer_sigma_min"], dep_delays=w["dep_delays"], trains=da.trains(trip))
     return rows
 
 
