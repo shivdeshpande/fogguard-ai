@@ -151,6 +151,15 @@ def collect(trip: dict, force: bool = False, now: datetime | None = None) -> tup
             if e.code == "BUDGET":
                 lv["polls"] -= 1
 
+    # Fog ahead: forecast visibility on the remaining route, at the time the train will pass each point.
+    route = ((lv.get("last") or {}).get("route")) or []
+    fresh_status = any(e["type"] in ("train_status", "arrived") for e in events)
+    weather_tick = any(e["type"] == "weather" for e in events)
+    if route and not w.get("inbound_arrived_at") and (fresh_status or weather_tick or force):
+        ev = route_fog_event(trip, route, (lv.get("last") or {}).get("current") or {}, now)
+        if ev:
+            events.append(ev)
+
     plan_row = next((r for r in trip.get("alternatives", []) if r["train_id"] == trip["plan"]["train_id"]), None)
     if w.get("onboard") and plan_row and now > tu.add_min(tu.parse(plan_row["arr"]), END_AFTER_ARRIVAL_MIN):
         events.append({"type": "arrived", "source": "clock", "event_id": f"end-{trip['trip_id']}",
@@ -180,3 +189,26 @@ def status_events(trip: dict, st: dict, lv: dict) -> list[dict]:
                  "payload": {"train_id": number, "delay_min": st["delay_min"],
                              "note": f"RailRadar: {number}{where}, {st['delay_min']:+.0f} min"}}]
     return []
+
+
+def route_fog_event(trip: dict, route: list[dict], current: dict, now: datetime) -> dict | None:
+    """Forecast fog on the stretch still ahead of the train, as one engine event."""
+    from . import fogmodel
+    ahead = [p for p in route if p.get("status") not in ("departed", "passed", "arrived", "at-station") and p.get("eta")]
+    cur = da.station(current.get("code") or "")
+    if cur:
+        ahead = [{"code": cur["code"], "name": cur["name"], "lat": cur["lat"], "lon": cur["lon"],
+                  "eta": tu.iso(now), "km": next((p.get("km") for p in route if p["code"] == cur["code"]), None)}] + ahead
+    if len(ahead) < 2:
+        return None
+    pts = fogmodel.sample([dict(p) for p in ahead], 10)
+    try:
+        fogmodel.forecast_at_points(pts)
+    except Exception as e:
+        log.warning("route fog forecast failed: %s", e)
+        return None
+    for p in pts:
+        p.pop("hourly", None)
+    return {"type": "route_fog", "source": "route_fog", "event_id": f"rf-{trip['trip_id']}-{tu.iso(now)}",
+            "ts": tu.iso(now), "payload": {"points": pts}}
+

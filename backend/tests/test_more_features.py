@@ -98,3 +98,73 @@ def test_platform_from_live_route(monkeypatch):
             "route": [{"sequence": 9, "stationCode": "NDLS", "status": "upcoming", "platform": "2", "delayArrival": 5}]}
     monkeypatch.setattr(rail, "_get", lambda p, params=None, timeout=0: live)
     assert rail.live_status("12016", "2026-12-19", "NDLS")["platform"] == "2"
+
+
+def test_fog_delay_speed_caps():
+    from fogguard import fogmodel
+    pts = [{"code": "A", "lat": 28.0, "lon": 77.0, "eta": "2026-12-20T06:00+05:30", "km": 0, "vis": 3000},
+           {"code": "B", "lat": 28.5, "lon": 77.0, "eta": "2026-12-20T06:50+05:30", "km": 100, "vis": 150},
+           {"code": "C", "lat": 29.0, "lon": 77.0, "eta": "2026-12-20T07:40+05:30", "km": 200, "vis": 3000}]
+    m = fogmodel.fog_delay(pts)
+    # 100 km at 120 km/h (50 min) becomes 100 km at 60 km/h (100 min) on both foggy segments
+    assert m["foggy_km"] == 200 and abs(m["minutes"] - 100) < 1
+
+
+def test_demo_route_fog_is_display_only():
+    t = engine.create_trip({"scenario": "fog_demo"})
+    engine.replay_next(t)
+    engine.replay_next(t)
+    rf = t["world"]["route_fog"]
+    assert rf["foggy_km"] > 0 and rf["applied"] is False
+    assert {p["code"] for p in rf["points"]} >= {"JP", "NDLS"}
+
+
+def test_live_route_fog_moves_eta():
+    t = engine.create_trip({"scenario": "fog_demo"})
+    t["mode"] = "live"
+    before = t["risk"]["eta"]
+    pts = [{"code": "RE", "lat": 28.19, "lon": 76.62, "eta": "2026-12-18T07:00+05:30", "km": 368, "vis": 120},
+           {"code": "NDLS", "lat": 28.64, "lon": 77.22, "eta": "2026-12-18T08:20+05:30", "km": 452, "vis": 120}]
+    engine.process_event(t, {"type": "route_fog", "source": "route_fog", "payload": {"points": pts}}, at="06:50")
+    assert t["world"]["route_fog"]["applied"] and t["world"]["route_fog"]["fog_ahead_min"] > 0
+    assert t["risk"]["eta"] > before
+
+
+def test_arrival_distribution_falls_back_to_next_train():
+    t = engine.create_trip({"scenario": "fog_demo"})
+    for _ in range(3):
+        engine.replay_next(t)  # +55 min: the 09:10 is very likely missed
+    row = next(a for a in t["alternatives"] if a["train_id"] == "OUT-0910")
+    d = row["arrival_dist"]
+    assert d["p_on_plan"] < 0.2
+    assert d["p50"] > row["arr"]  # median arrival comes from a later fallback train
+    total = sum(p for _, p, _ in d["outcomes"]) + d["no_connection"]
+    assert abs(total - 1) < 1e-3
+
+
+def test_planner_ranks_combinations(monkeypatch):
+    from fogguard import fogmodel, planner, rail
+    monkeypatch.setenv("RAILRADAR_API_KEY", "k")
+    sd = "2026-12-20"
+
+    def fake_between(frm, to, day, by_city=True):
+        if to == "NDLS":
+            return [{"id": "1", "number": "1", "name": "Early", "from": "JP", "to": "NDLS", "dep": f"{sd}T05:00+05:30",
+                     "arr": f"{sd}T09:30+05:30", "days": tu.DAY_NAMES, "start_date": sd},
+                    {"id": "2", "number": "2", "name": "Late", "from": "JP", "to": "NDLS", "dep": f"{sd}T07:00+05:30",
+                     "arr": f"{sd}T11:00+05:30", "days": tu.DAY_NAMES, "start_date": sd}]
+        return [{"id": "9", "number": "9", "name": "Onward", "from": "NDLS", "to": "CDG", "dep": f"{day}T11:40+05:30",
+                 "arr": f"{day}T15:00+05:30", "days": tu.DAY_NAMES, "start_date": day}]
+
+    def fake_fc(points, timeout=8):
+        for p in points:
+            p["hourly"] = [[f"{sd}T{h:02d}:00+05:30", 120.0 if h < 10 else 3000.0] for h in range(24)]
+        return points
+    monkeypatch.setattr(rail, "trains_between", fake_between)
+    monkeypatch.setattr(fogmodel, "forecast_at_points", fake_fc)
+    res = planner.plan("JP", "NDLS", "CDG", sd)
+    by = {o["inbound"]["id"]: o for o in res["options"]}
+    assert by["1"]["fog"]["expected_delay_min"] > 0       # morning fog on the early train's route
+    assert by["1"]["best"]["train_id"] == "9"
+    assert by["2"]["best"] is None or by["2"]["best"]["p_miss"] >= by["1"]["best"]["p_miss"]
+    assert len(res["hub_hourly"]) > 0

@@ -12,7 +12,9 @@ API_URL=$(aws cloudformation describe-stacks --stack-name fogguard --region "$RE
 echo "API: $API_URL"
 
 # 2. Build the static site with that URL baked in, and zip the contents of dist/.
-(cd frontend && VITE_API_URL="$API_URL/api" npm run build >/dev/null)
+#    The Amazon Location map key is a browser key restricted to this app's origins.
+MAP_KEY=$(aws location describe-key --key-name fogguard-maps --region "$REGION" --query Key --output text 2>/dev/null || true)
+(cd frontend && VITE_API_URL="$API_URL/api" VITE_MAP_KEY="$MAP_KEY" VITE_MAP_REGION="$REGION" npm run build >/dev/null)
 rm -f frontend/fogguard-site.zip
 (cd frontend/dist && zip -qr ../fogguard-site.zip .)
 

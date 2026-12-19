@@ -7,6 +7,7 @@ Routes (HTTP API):
   GET  /trains/between?from=&to=&date=   real services (RailRadar), cached
   GET  /trains/onward?from=&to=&arrival= connection options after an arrival (same ids as live trips)
   GET  /rail/status                 live-data configuration and daily budget
+  GET  /planner?from=&via=&to=&date= fog planner: every first train, forecast fog delay, best connection
   POST /trips                       create a trip: demo (replay/manual) or {"mode": "live", ...}
   POST /trips/{id}/refresh          live trips: fetch weather + running status now
   POST /trips/{id}/notify           {"email"}: email alerts for this trip (SNS, confirm once)
@@ -157,6 +158,17 @@ def api_handler(event, context=None):
                              {"error": str(e), "code": e.code})
             return _resp(200, {"from": query["from"].upper(), "to": query["to"].upper(), "date": query["date"],
                                "trains": rows})
+        if path == "/planner" and method == "GET":
+            from . import planner
+            try:
+                res = planner.plan(query["from"], query["via"], query["to"], query["date"],
+                                   float(query.get("transfer", 15)), float(query.get("max_risk", 0.2)))
+            except KeyError as e:
+                return _resp(400, {"error": f"Missing query parameter {e.args[0]}"})
+            except rail.RailError as e:
+                return _resp(503 if e.code in ("NOT_CONFIGURED", "BUDGET", "NETWORK") else 502,
+                             {"error": str(e), "code": e.code})
+            return _resp(200, res)
         if path == "/trains/onward" and method == "GET":
             # Connection options exactly as a live trip will see them (same ids, cross-station transfers).
             from . import livetrip

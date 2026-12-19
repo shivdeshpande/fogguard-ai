@@ -275,6 +275,22 @@ def live_status(number: str, start_date: str, watch_station: str) -> dict:
             if arrived > now:
                 arrived = now
             res.update(state="arrived", arrived_at=tu.iso(arrived))
+    # The route up to the change station: for the fog map and the fog-ahead delay model.
+    w_seq = int(w["sequence"]) if w is not None and w.get("sequence") is not None else None
+    pts = []
+    for r in route:
+        if w_seq is not None and r.get("sequence") is not None and int(r["sequence"]) > w_seq:
+            break
+        code = str(r.get("stationCode", "")).upper()
+        st = da.station(code)
+        if not st:
+            continue
+        eta = _first(r, "actualArrival", "scheduledArrival", "actualDeparture", "scheduledDeparture")
+        pts.append({"code": code, "name": r.get("stationName") or st["name"], "lat": st["lat"], "lon": st["lon"],
+                    "status": str(r.get("status", "")).lower(), "halt": bool(r.get("isHalt")),
+                    "eta": tu.iso(tu.parse(eta)) if eta and "T" in str(eta) else None,
+                    "km": r.get("distance")})
+    res["route"] = pts
     if status in ("completed", "reached", "terminated", "arrived") and res["state"] == "running":
         res["state"] = "completed"
     return res

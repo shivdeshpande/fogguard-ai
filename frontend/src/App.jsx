@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import RiskChart from "./RiskChart";
+import RouteMap from "./RouteMap";
 import { bandColor, fogLevel, hhmm, minsBetween, pct } from "./util";
 
 const DEFAULT_SPEC = {
@@ -106,6 +107,15 @@ function MainApp() {
     setTrip(t);
     setLast(null);
   });
+  const track = (live) => run(async () => {
+    const { scenario, inbound_train, onward_train, ...prefs } = spec;
+    if (!prefs.alert_email) delete prefs.alert_email;
+    const t = await api.createTrip({ ...prefs, ...live, mode: "live" });
+    rememberTrip(t);
+    setMode("live");
+    setTrip(t);
+    setLast(null);
+  });
   const reopen = (id) => run(async () => {
     const t = await api.getTrip(id);
     setMode(t.mode === "live" ? "live" : "demo");
@@ -161,7 +171,8 @@ function MainApp() {
       {showEval && <Evaluation />}
       {!trip ? (
         <Setup tt={tt} spec={spec} setSpec={setSpec} onStart={start} busy={busy} scenarios={scenarios}
-          mode={mode} setMode={setMode} liveSpec={liveSpec} setLiveSpec={setLiveSpec} setErr={setErr} onReopen={reopen} />
+          mode={mode} setMode={setMode} liveSpec={liveSpec} setLiveSpec={setLiveSpec} setErr={setErr} onReopen={reopen}
+          onTrack={track} />
       ) : (
         <Dashboard trip={trip} last={last} busy={busy} onNext={next} onSend={send} tt={tt} lang={lang}
           onLive={live} onRefresh={refresh} playing={playing} setPlaying={setPlaying}
@@ -169,7 +180,7 @@ function MainApp() {
           onReset={() => { setPlaying(false); setTrip(null); setLast(null); }} />
       )}
       <footer className="muted small">
-        {trip?.mode === "live" || (!trip && mode === "live")
+        {trip?.mode === "live" || (!trip && mode !== "demo")
           ? "Live services and running status from RailRadar (crowd-sourced GPS), weather from Open-Meteo, stations from the open Indian Railways dataset. Verify on NTES / station enquiry. FogGuard never books or cancels tickets."
           : "Demo mode: illustrative timetable and replayed events. Verify services on NTES / station enquiry. FogGuard never books or cancels tickets."}
       </footer>
@@ -200,7 +211,7 @@ function RecentTrips({ onReopen }) {
   );
 }
 
-function Setup({ tt, spec, setSpec, onStart, busy, scenarios, mode, setMode, liveSpec, setLiveSpec, setErr, onReopen }) {
+function Setup({ tt, spec, setSpec, onStart, busy, scenarios, mode, setMode, liveSpec, setLiveSpec, setErr, onReopen, onTrack }) {
   const set = (k, v) => setSpec({ ...spec, [k]: v });
   const setPref = (k, v) => setSpec({ ...spec, prefs: { ...spec.prefs, [k]: v } });
   return (
@@ -209,16 +220,21 @@ function Setup({ tt, spec, setSpec, onStart, busy, scenarios, mode, setMode, liv
         <div className="step">01 / PLAN</div>
         <div className="tabs">
           <button className={mode === "live" ? "tab on" : "tab"} onClick={() => setMode("live")}>Live journey</button>
+          <button className={mode === "plan" ? "tab on" : "tab"} onClick={() => setMode("plan")}>Fog planner</button>
           <button className={mode === "demo" ? "tab on" : "tab"} onClick={() => setMode("demo")}>Demo replay</button>
         </div>
       </div>
       <RecentTrips onReopen={onReopen} />
-      <h1>{mode === "live" ? "Track a real two-train journey" : "Replay the fog storyboard"}</h1>
+      <h1>{mode === "live" ? "Track a real two-train journey" : mode === "plan" ? "Pick the safest connection before you book" : "Replay the fog storyboard"}</h1>
       <p className="muted">{mode === "live"
         ? "Pick real trains. FogGuard watches the first train's running status and the fog at your change station, and replans the second leg before you miss it."
+        : mode === "plan"
+        ? "For every first train on a date, FogGuard checks the fog forecast along the way, estimates the delay it causes, and finds the best connection after it."
         : "Illustrative trains and scripted events, for demos and recordings."}</p>
       {mode === "live"
         ? <LiveFields liveSpec={liveSpec} setLiveSpec={setLiveSpec} setErr={setErr} transfer={spec.transfer_min} />
+        : mode === "plan"
+        ? <PlannerFields transfer={spec.transfer_min} setErr={setErr} onTrack={onTrack} busy={busy} />
         : <DemoFields tt={tt} spec={spec} set={set} scenarios={scenarios} />}
       <div className="grid3">
         <label>Passenger<input value={spec.passenger_name} onChange={(e) => set("passenger_name", e.target.value)} /></label>
@@ -258,10 +274,65 @@ function Setup({ tt, spec, setSpec, onStart, busy, scenarios, mode, setMode, liv
           </select>
         </label>
       </div>
-      <button className="primary" disabled={busy || (mode === "live" && !liveSpec?.onward_train)} onClick={onStart}>
+      {mode !== "plan" && <button className="primary" disabled={busy || (mode === "live" && !liveSpec?.onward_train)} onClick={onStart}>
         {mode === "live" ? "Start live monitoring" : "Start replay"}
-      </button>
+      </button>}
     </section>
+  );
+}
+
+const FOGC = (v) => (v == null ? "#2a3340" : v < 200 ? "#ef5350" : v < 500 ? "#ff9f43" : v < 1000 ? "#ffd166" : v < 2000 ? "#9ad1d4" : "#2f6f4f");
+
+function PlannerFields({ transfer, setErr, onTrack, busy }) {
+  const [a, setA] = useState(null);
+  const [b, setB] = useState(null);
+  const [c, setC] = useState(null);
+  const [date, setDate] = useState(istDate(Date.now() + 86400000));
+  const [res, setRes] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const check = async () => {
+    setLoading(true); setErr(""); setRes(null);
+    try { setRes(await api.planner(a.code, b.code, c.code, date, transfer)); } catch (e) { setErr(e.message); } finally { setLoading(false); }
+  };
+  const fastest = res?.options.find((o) => o.best);
+  return (
+    <>
+      <div className="grid3">
+        <StationPicker label="From" value={a} onPick={setA} />
+        <StationPicker label="Change trains at" value={b} onPick={setB} />
+        <StationPicker label="To" value={c} onPick={setC} />
+        <label>Travel date<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
+        <label>&nbsp;<button disabled={!a || !b || !c || loading} onClick={check}>{loading ? "Checking fog and trains…" : "Check fog risk"}</button></label>
+      </div>
+      {res && (
+        <div className="planner">
+          {res.hub_hourly?.length > 0 && (
+            <div className="strip">
+              <div className="tiny muted">FOG FORECAST AT {b.name.toUpperCase()} (hourly visibility, next 48 h)</div>
+              <div className="cells">{res.hub_hourly.map(([t, v]) => (
+                <div key={t} className="cell" style={{ background: FOGC(v) }} title={`${t.slice(5, 16).replace("T", " ")}: ${Math.round(v)} m`}>
+                  {t.slice(11, 13) === "00" || t.slice(11, 13) === "12" ? <span>{t.slice(8, 10)}/{t.slice(11, 13)}h</span> : null}
+                </div>))}</div>
+            </div>
+          )}
+          {!res.forecast && <div className="small warn">Fog forecast unavailable right now; risks assume clear weather.</div>}
+          <table>
+            <thead><tr><th>First train</th><th>Fog on the way</th><th>Best connection</th><th>Miss risk</th><th>You'd arrive (50% · 90%)</th><th></th></tr></thead>
+            <tbody>{res.options.map((o) => (
+              <tr key={o.inbound.id} className={o === fastest ? "active" : ""}>
+                <td>{o.inbound.number} {o.inbound.name}<div className="tiny muted">{o.inbound.from} {hhmm(o.inbound.dep)} → {o.inbound.to} {hhmm(o.inbound.arr)}</div></td>
+                <td>{o.fog.level ? <span style={{ color: FOGC(o.fog.at_arrival_m) }}>{o.fog.level} at arrival ({o.fog.at_arrival_m} m)</span> : "—"}
+                  <div className="tiny muted">{o.fog.foggy_km ? `${o.fog.foggy_km} km foggy, ~+${Math.round(o.fog.expected_delay_min)} min` : "no dense fog forecast"}</div></td>
+                <td>{o.best ? <>{o.best.train_id} {o.best.name}<div className="tiny muted">{o.best.from} {hhmm(o.best.dep)}{o.best.extra_transfer_min ? ` · +${o.best.extra_transfer_min} min cross-town` : ""}</div></> : <span className="bad small">no safe connection</span>}</td>
+                <td>{o.best ? pct(o.best.p_miss) : "—"}</td>
+                <td>{o.best?.arrival_dist ? <Fan d={o.best.arrival_dist} scale={null} /> : "—"}</td>
+                <td>{o.best && <button className="small-btn" disabled={busy} onClick={() => onTrack({ origin: a.code, interchange: b.code, destination: c.code, date: o.inbound.dep.slice(0, 10), inbound_train: o.inbound.number, onward_train: o.best.train_id })}>Track this</button>}</td>
+              </tr>))}</tbody>
+          </table>
+          <div className="tiny muted">Sorted by median arrival at {c.name}. Fog delay uses forecast visibility along the way and restricted speeds in dense fog (about 60 km/h). Planning estimates; book on IRCTC and verify on NTES.</div>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -409,6 +480,7 @@ function Dashboard({ trip, last, busy, onNext, onSend, onReset, tt, lang, onLive
   const plan = trip.plan;
   const planRow = trip.alternatives.find((a) => a.train_id === plan.train_id);
   const dataAge = r.data_age_min;
+  const fanScale = fanRange(trip.alternatives);
   return (
     <>
       <Journey trip={trip} planRow={planRow} />
@@ -427,6 +499,7 @@ function Dashboard({ trip, last, busy, onNext, onSend, onReset, tt, lang, onLive
 
       <div className="cols">
         <div className="col">
+          <RouteMap trip={trip} />
           <section className="card">
             <div className="step">EVALUATE</div>
             <h2>Will the passenger miss the connection?</h2>
@@ -452,7 +525,7 @@ function Dashboard({ trip, last, busy, onNext, onSend, onReset, tt, lang, onLive
             <div className="step">PLAN</div>
             <h2>Ranked alternatives from {trip.names?.[trip.interchange] || trip.interchange}</h2>
             <table>
-              <thead><tr><th>Train</th><th>Departure</th><th>Arrival</th><th>Miss risk</th><th>Decision</th></tr></thead>
+              <thead><tr><th>Train</th><th>Departure</th><th>Arrival</th><th>Miss risk</th><th title="If you aim for this train and take the next one when you miss it: median and 90% arrival at the destination">You'd arrive (50% · 90%)</th><th>Decision</th></tr></thead>
               <tbody>
                 {trip.alternatives.map((a) => (
                   <tr key={a.train_id} className={a.active ? "active" : a.status !== "open" ? "dim" : ""}>
@@ -461,12 +534,14 @@ function Dashboard({ trip, last, busy, onNext, onSend, onReset, tt, lang, onLive
                     <td className={a.status === "cancelled" ? "strike" : ""}>{hhmm(a.dep)}{dayMark(a.dep, trip.legs.inbound.sched_arr)}{a.dep_delay_min ? <span className="small bad"> +{a.dep_delay_min}</span> : null}</td>
                     <td>{hhmm(a.arr)}{dayMark(a.arr, trip.legs.inbound.sched_arr)}</td>
                     <td style={{ color: a.p_miss == null ? "var(--muted)" : a.p_miss > 0.2 ? "var(--bad)" : "var(--ok)" }}>{pct(a.p_miss)}</td>
+                    <td><Fan d={a.arrival_dist} scale={fanScale} /></td>
                     <td><span className={`tag ${a.decision.toLowerCase().replace(" ", "-")}`}>{a.decision}</span>{a.active && <span className="dot" />}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            <div className="muted small">Ranked by miss-risk bucket, then arrival time. Cancelled, departed and non-running services excluded.</div>
+            <div className="muted small">Ranked by miss-risk bucket, then arrival time. Cancelled, departed and non-running services excluded.
+              "You'd arrive" assumes you aim for that train and take the next one if you miss it: the dot is the median arrival, the bar runs to the 90% arrival.</div>
           </section>
 
           <Concierge trip={trip} lang={lang} />
@@ -530,6 +605,25 @@ function Dashboard({ trip, last, busy, onNext, onSend, onReset, tt, lang, onLive
         </div>
       </div>
     </>
+  );
+}
+
+function fanRange(rows) {
+  const ts = rows.flatMap((a) => (a.arrival_dist ? [a.arrival_dist.p50, a.arrival_dist.p90] : [])).filter(Boolean).map((t) => new Date(t).getTime());
+  return ts.length ? [Math.min(...ts), Math.max(...ts)] : null;
+}
+
+function Fan({ d, scale }) {
+  if (!d || !d.p50) return <span className="muted small">{d && d.no_connection > 0.5 ? "no connection" : "—"}</span>;
+  const W = 110, x = (t) => (scale && scale[1] > scale[0] ? 4 + ((new Date(t).getTime() - scale[0]) / (scale[1] - scale[0])) * (W - 8) : W / 2);
+  const p90 = d.p90 || d.p50;
+  const color = d.p_on_plan >= 0.8 ? "var(--ok)" : d.p_on_plan >= 0.3 ? "var(--warn)" : "var(--bad)";
+  return (
+    <span className="fan" title={`${Math.round(d.p_on_plan * 100)}% chance this train is the one you take`}>
+      <svg width={W} height="12"><line x1={x(d.p50)} x2={x(p90)} y1="6" y2="6" stroke={color} strokeWidth="4" strokeOpacity="0.5" strokeLinecap="round" />
+        <circle cx={x(d.p50)} cy="6" r="4" fill={color} /></svg>
+      <span className="small">{hhmm(d.p50)}{d.p90 && d.p90 !== d.p50 ? ` · ${hhmm(d.p90)}` : ""}{d.no_connection > 0.1 ? " · may miss all" : ""}</span>
+    </span>
   );
 }
 

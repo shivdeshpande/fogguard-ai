@@ -26,6 +26,7 @@ export const api = {
   between: (from, to, date) => call("GET", `/trains/between?from=${from}&to=${to}&date=${date}`),
   onward: (from, to, arrival) => call("GET", `/trains/onward?from=${from}&to=${to}&arrival=${encodeURIComponent(arrival)}`),
   railStatus: () => call("GET", "/rail/status"),
+  planner: (from, via, to, date, transfer) => call("GET", `/planner?from=${from}&via=${via}&to=${to}&date=${date}&transfer=${transfer}`),
   notify: (id, email) => call("POST", `/trips/${id}/notify`, { email }),
   notifyStatus: (id) => call("GET", `/trips/${id}/notify`),
   share: (id) => call("POST", `/trips/${id}/share`),

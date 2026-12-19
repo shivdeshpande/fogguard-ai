@@ -105,6 +105,13 @@ template.yaml       AWS SAM stack
 - **Fog forecast**: the Open-Meteo call also returns hourly visibility for the next 36 hours. When the first train is more than 45 minutes from the change station, FogGuard uses the forecast fog at its expected arrival time (worst value within ±1 h) to size the uncertainty, and sends one "Fog expected at arrival" alert if thick or dense fog is forecast.
 - **Family tracking link**: every trip gets a random share token. `/?share=<token>` is a read-only page with where the traveller is, the connection, fog, and the family message in English or Hindi. It refreshes every minute and shows no email or controls.
 
+## Fog ahead, arrival fan chart and fog planner
+
+- **Fog ahead of the train** (`fogmodel.py`): in dense fog Indian Railways loco pilots run at restricted speed (commonly about 60 km/h), so it is the foggy *track ahead* that turns fog into delay. For live trips FogGuard takes the remaining route from RailRadar, asks Open-Meteo (one call, up to 10 points) for the forecast visibility at each point *at the time the train will pass it*, and adds the slowdown (dense < 200 m → 60 km/h, thick < 500 m → 75 km/h, against the timetable speed of each segment) to the ETA. Planning assumptions, not official section limits.
+- **Route fog map**: the route to the change station on an **Amazon Location Service** map (MapLibre, browser API key restricted to the app's origins), with fog-coloured stretches, forecast visibility at each point and the train's position. Falls back to an SVG map without a key.
+- **Arrival fan chart**: for every option, when you would actually reach the destination if you aim for that train and take the next one when you miss it. Exact under the same Normal(ETA, σ) model: with p_k = P(make train k), P(final = k) = p_k − max(p_j, j earlier). Shows the median and 90% arrival.
+- **Fog planner** (`planner.py`, `GET /api/planner`): before booking, for every first-leg train on a date, forecast fog along the way and at the change station (one Open-Meteo call), expected fog delay, the safest connection after it, its miss risk and median arrival, plus a 48-hour fog strip for the change station. "Track this" starts live monitoring for that pair.
+
 ## Voice, operations and convenience
 
 - **Voice briefing (Amazon Polly)**: "Listen" / "सुनें" on the plan card reads the current situation aloud with the neural voice *Kajal* in Indian English or Hindi: ETA, platform, fog, the train to take and when to be back. The script comes from the same deterministic state as the dashboard (`voice.py`).

@@ -28,7 +28,51 @@
         "payload": {
           "station": "NDLS",
           "visibility_m": 140,
-          "note": "Dense fog reported near New Delhi"
+          "note": "Dense fog reported near New Delhi; forecast shows fog thickening from Rewari onwards",
+          "route_points": [
+            {
+              "code": "JP",
+              "km": 147,
+              "eta": "2026-12-18T05:45+05:30",
+              "vis": 4000
+            },
+            {
+              "code": "BKI",
+              "km": 232,
+              "eta": "2026-12-18T06:50+05:30",
+              "vis": 2500
+            },
+            {
+              "code": "AWR",
+              "km": 293,
+              "eta": "2026-12-18T07:25+05:30",
+              "vis": 900
+            },
+            {
+              "code": "RE",
+              "km": 368,
+              "eta": "2026-12-18T07:55+05:30",
+              "vis": 350
+            },
+            {
+              "code": "GGN",
+              "km": 419,
+              "eta": "2026-12-18T08:05+05:30",
+              "vis": 150
+            },
+            {
+              "code": "DEC",
+              "km": 436,
+              "eta": "2026-12-18T08:12+05:30",
+              "vis": 120
+            },
+            {
+              "code": "NDLS",
+              "km": 452,
+              "eta": "2026-12-18T08:20+05:30",
+              "vis": 140
+            }
+          ]
         }
       }
     },

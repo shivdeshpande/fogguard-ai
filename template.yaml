@@ -177,6 +177,17 @@ Resources:
             "query": "SOURCE '/aws/lambda/${SchedulerFunction}' | SOURCE '/aws/lambda/${ApiFunction}' | fields @timestamp, message | filter message like /decision|scheduler processed|live refresh|feed event/ | sort @timestamp desc | limit 30"}}
         ]}
 
+  MapsApiKey:
+    Type: AWS::Location::APIKey
+    Properties:
+      KeyName: fogguard-maps
+      Description: Map tiles for the FogGuard route fog map (browser key, restricted to the app's origins)
+      NoExpiry: true
+      Restrictions:
+        AllowActions: ["geo-maps:GetTile", "geo-maps:GetStaticMap"]
+        AllowResources: [!Sub "arn:aws:geo-maps:${AWS::Region}::provider/default"]
+        AllowReferers: [!Sub "${AppUrl}/*", "http://localhost:8787/*", "http://localhost:5173/*"]
+
   ApiErrorsAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:

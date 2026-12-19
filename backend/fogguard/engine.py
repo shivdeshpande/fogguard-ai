@@ -169,9 +169,29 @@ def process_event(trip: dict, event: dict, at: str | datetime | None = None) -> 
         w["weather_ts"] = tu.iso(ts)
         if payload.get("forecast"):
             w["vis_forecast"] = payload["forecast"][:36]
+        if payload.get("route_points"):  # demo: fog along the route, for the map (not applied to the ETA)
+            from . import fogmodel
+            pts = []
+            for rp in payload["route_points"]:
+                st = da.station(rp["code"]) or {}
+                pts.append({**rp, "name": st.get("name", rp["code"]), "lat": st.get("lat"), "lon": st.get("lon"),
+                            "level": rk.fog_level(rp.get("vis"))})
+            model = fogmodel.fog_delay([p for p in pts if p["lat"] is not None])
+            w["route_fog"] = {"points": pts, "fog_ahead_min": model["minutes"], "foggy_km": model["foggy_km"],
+                              "segments": model["segments"], "ts": tu.iso(ts), "applied": trip.get("mode") == "live"}
         w["weather_live"] = bool(payload.get("observed_at"))
         lvl = rk.fog_level(w["visibility_m"])
         summary = ("Live v" if w["weather_live"] else "V") + f"isibility {w['visibility_m']:.0f} m at {da.station_name(payload.get('station', trip['interchange']))} ({lvl if lvl == 'clear' else lvl + ' fog'})"
+    elif etype == "route_fog":
+        from . import fogmodel
+        pts = payload.get("points") or []
+        model = fogmodel.fog_delay(pts)
+        # Applied to the ETA only for live trips; demo trips show the map without changing the script.
+        w["route_fog"] = {"points": pts, "fog_ahead_min": model["minutes"], "foggy_km": model["foggy_km"],
+                          "segments": model["segments"], "ts": tu.iso(ts), "applied": trip.get("mode") == "live"}
+        summary = (f"Fog ahead: {model['foggy_km']} km of foggy track forecast before {da.station_name(trip['interchange'])}, "
+                   f"about +{model['minutes']:.0f} min" if model["foggy_km"] else
+                   f"No dense fog forecast on the route to {da.station_name(trip['interchange'])}")
     elif etype == "cancellation":
         tid = payload["train_id"]
         if tid not in w["cancelled"]:
@@ -240,6 +260,9 @@ def _inbound_eta(trip: dict) -> tuple[datetime, float, float, bool]:
     if w["inbound_arrived_at"]:
         return tu.parse(w["inbound_arrived_at"]), 0.0, 0.0, True
     eta = tu.add_min(tu.parse(trip["legs"]["inbound"]["sched_arr"]), w["inbound_delay_min"])
+    rf = w.get("route_fog") or {}
+    if rf.get("applied") and rf.get("fog_ahead_min"):
+        eta = tu.add_min(eta, rf["fog_ahead_min"])  # restricted speed through forecast fog
     age = tu.minutes_between(tu.parse(w["train_ts"]), now) if w["train_ts"] else 30.0
     vis, _ = fog_at(trip, eta)
     return eta, rk.delay_sigma(vis, age), age, False
