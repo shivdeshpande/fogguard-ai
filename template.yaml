@@ -104,6 +104,9 @@ Resources:
               Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
               Resource: "*"
             - Effect: Allow
+              Action: polly:SynthesizeSpeech
+              Resource: "*"
+            - Effect: Allow
               Action: [sns:Subscribe, sns:ListSubscriptionsByTopic]
               Resource: !Ref AlertsTopic
             - Effect: Allow
@@ -138,6 +141,72 @@ Resources:
           Properties:
             ScheduleExpression: rate(5 minutes)
 
+  OpsDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: FogGuard
+      DashboardBody: !Sub |
+        {"widgets": [
+          {"type": "text", "x": 0, "y": 0, "width": 24, "height": 2,
+           "properties": {"markdown": "# FogGuard operations\nAPI, the three Lambdas (api, feed, scheduler), DynamoDB and SNS alerts. Region ${AWS::Region}."}},
+          {"type": "metric", "x": 0, "y": 2, "width": 12, "height": 6,
+           "properties": {"title": "Lambda invocations", "region": "${AWS::Region}", "stat": "Sum", "period": 300, "view": "timeSeries",
+            "metrics": [["AWS/Lambda", "Invocations", "FunctionName", "${ApiFunction}", {"label": "api"}],
+                        ["...", "${FeedFunction}", {"label": "feed (EventBridge)"}],
+                        ["...", "${SchedulerFunction}", {"label": "scheduler (every 5 min)"}]]}},
+          {"type": "metric", "x": 12, "y": 2, "width": 12, "height": 6,
+           "properties": {"title": "Lambda errors", "region": "${AWS::Region}", "stat": "Sum", "period": 300, "view": "timeSeries",
+            "metrics": [["AWS/Lambda", "Errors", "FunctionName", "${ApiFunction}", {"label": "api"}],
+                        ["...", "${FeedFunction}", {"label": "feed"}],
+                        ["...", "${SchedulerFunction}", {"label": "scheduler"}]]}},
+          {"type": "metric", "x": 0, "y": 8, "width": 8, "height": 6,
+           "properties": {"title": "API latency p50 / p90 (ms)", "region": "${AWS::Region}", "period": 300, "view": "timeSeries",
+            "metrics": [["AWS/ApiGateway", "Latency", "ApiId", "${HttpApi}", {"stat": "p50", "label": "p50"}],
+                        ["...", {"stat": "p90", "label": "p90"}]]}},
+          {"type": "metric", "x": 8, "y": 8, "width": 8, "height": 6,
+           "properties": {"title": "API requests and errors", "region": "${AWS::Region}", "stat": "Sum", "period": 300, "view": "timeSeries",
+            "metrics": [["AWS/ApiGateway", "Count", "ApiId", "${HttpApi}", {"label": "requests"}],
+                        [".", "4xx", ".", ".", {"label": "4xx"}],
+                        [".", "5xx", ".", ".", {"label": "5xx"}]]}},
+          {"type": "metric", "x": 16, "y": 8, "width": 8, "height": 6,
+           "properties": {"title": "Alerts published (SNS) and DynamoDB writes", "region": "${AWS::Region}", "stat": "Sum", "period": 300, "view": "timeSeries",
+            "metrics": [["AWS/SNS", "NumberOfMessagesPublished", "TopicName", "${AlertsTopic.TopicName}", {"label": "alerts published"}],
+                        ["AWS/DynamoDB", "ConsumedWriteCapacityUnits", "TableName", "${TripsTable}", {"label": "DynamoDB WCU"}]]}},
+          {"type": "log", "x": 0, "y": 14, "width": 24, "height": 6,
+           "properties": {"title": "Latest decisions and live-feed polls", "region": "${AWS::Region}", "view": "table",
+            "query": "SOURCE '/aws/lambda/${SchedulerFunction}' | SOURCE '/aws/lambda/${ApiFunction}' | fields @timestamp, message | filter message like /decision|scheduler processed|live refresh|feed event/ | sort @timestamp desc | limit 30"}}
+        ]}
+
+  ApiErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: fogguard-api-5xx
+      AlarmDescription: The FogGuard API returned server errors.
+      Namespace: AWS/ApiGateway
+      MetricName: 5xx
+      Dimensions: [{Name: ApiId, Value: !Ref HttpApi}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+  SchedulerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: fogguard-scheduler-errors
+      AlarmDescription: The 5-minute monitoring loop failed; live trips are not being re-evaluated.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: !Ref SchedulerFunction}]
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
 Outputs:
   ApiUrl:
     Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
@@ -147,3 +216,5 @@ Outputs:
     Value: !Ref TripsTable
   AlertsTopicArn:
     Value: !Ref AlertsTopic
+  DashboardUrl:
+    Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards/dashboard/FogGuard"

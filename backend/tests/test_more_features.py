@@ -75,3 +75,26 @@ def test_email_body_has_journey_and_links(monkeypatch):
     trip["share_token"] = "abcdef0123456789"
     body = notifier._body(trip, {"message": "Take OUT-1015", "message_hi": "", "plan_version": 2})
     assert "Jaipur" in body and "https://example.app/?share=abcdef0123456789" in body
+
+
+def test_voice_script_en_and_hi_follow_the_plan():
+    from fogguard import voice
+    t = engine.create_trip({"scenario": "fog_demo", "passenger_name": "Asha Rao"})
+    for _ in range(6):
+        engine.replay_next(t)
+    en = voice.script(t, "en")
+    assert en.startswith("Asha, here is your FogGuard update.")
+    assert "Your plan has changed. Take the Corridor Express 1040 at 10:40 AM" in en
+    assert "minutes late" in en
+    hi = voice.script(t, "hi")
+    assert "योजना बदली है" in hi and "सुबह 10 बजकर 40 मिनट" in hi
+
+
+def test_platform_from_live_route(monkeypatch):
+    from fogguard import rail
+    monkeypatch.setenv("RAILRADAR_API_KEY", "k")
+    live = {"status": "running", "lastUpdatedAt": "2026-12-19T19:07:06+05:30",
+            "currentLocation": {"stationCode": "X", "sequence": 1, "delayMinutes": 4},
+            "route": [{"sequence": 9, "stationCode": "NDLS", "status": "upcoming", "platform": "2", "delayArrival": 5}]}
+    monkeypatch.setattr(rail, "_get", lambda p, params=None, timeout=0: live)
+    assert rail.live_status("12016", "2026-12-19", "NDLS")["platform"] == "2"

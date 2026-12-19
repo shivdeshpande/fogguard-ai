@@ -105,6 +105,14 @@ template.yaml       AWS SAM stack
 - **Fog forecast**: the Open-Meteo call also returns hourly visibility for the next 36 hours. When the first train is more than 45 minutes from the change station, FogGuard uses the forecast fog at its expected arrival time (worst value within ±1 h) to size the uncertainty, and sends one "Fog expected at arrival" alert if thick or dense fog is forecast.
 - **Family tracking link**: every trip gets a random share token. `/?share=<token>` is a read-only page with where the traveller is, the connection, fog, and the family message in English or Hindi. It refreshes every minute and shows no email or controls.
 
+## Voice, operations and convenience
+
+- **Voice briefing (Amazon Polly)**: "Listen" / "सुनें" on the plan card reads the current situation aloud with the neural voice *Kajal* in Indian English or Hindi: ETA, platform, fog, the train to take and when to be back. The script comes from the same deterministic state as the dashboard (`voice.py`).
+- **CloudWatch dashboard and alarms**: the stack creates a `FogGuard` dashboard (Lambda invocations and errors, API latency and 4xx/5xx, SNS alerts, DynamoDB writes, and a log table of recent decisions) plus alarms on API 5xx and on scheduler failures. Link in the `DashboardUrl` stack output.
+- **Arrival platform**: taken from RailRadar's route data for the change station, shown in the live panel and spoken in the briefing.
+- **Connection buffer**: the train picker shows how much slack each connection leaves after the first train's arrival and transfer, and flags ones under 30 minutes as tight in fog.
+- **Recent trips**: trips started on a device are listed on the setup screen and can be reopened.
+
 ## Live mode
 
 - **Stations**: the open Indian Railways dataset ([datameet/railways](https://github.com/datameet/railways), CC0) compiled into `backend/fogguard/data/stations.json` by `scripts/build_stations.py` (8,697 stations with coordinates, ranked by how many trains halt there).

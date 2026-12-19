@@ -98,3 +98,5 @@ details summary { cursor: pointer; color: var(--muted); margin-top: 8px; }
 .opt { padding: 6px 8px; cursor: pointer; font-size: 13px; }
 .opt:hover { background: rgba(255, 255, 255, 0.06); }
 .share .big-line { font-size: 20px; line-height: 1.4; margin: 8px 0 14px; }
+.recent { margin: 6px 0 4px; }
+.row.wrap { flex-wrap: wrap; }

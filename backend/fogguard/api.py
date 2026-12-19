@@ -12,6 +12,7 @@ Routes (HTTP API):
   POST /trips/{id}/notify           {"email"}: email alerts for this trip (SNS, confirm once)
   GET  /trips/{id}/notify           email subscription status
   GET  /share/{token}               read-only family view (no email, no controls)
+  POST /trips/{id}/speak            {"lang": "en"|"hi"}: spoken briefing (Amazon Polly), base64 MP3
   GET  /trips/{id}
   POST /trips/{id}/events           push a train / weather / cancellation / preference / approve event
   POST /trips/{id}/replay/next      deliver the next replay event (demo clock)
@@ -111,6 +112,8 @@ def _mutate(trip_id: str, fn, retries: int = 3):
         result["latency_ms"] = round((time.perf_counter() - t0) * 1000, 1)
         try:
             get_store().put(trip, expected_rev=rev)
+            if result.get("actions"):
+                log.info("decision %s: %s", trip_id, "; ".join(result["actions"]))
             return trip, result
         except ConflictError:
             continue
@@ -224,6 +227,15 @@ def api_handler(event, context=None):
                     get_store().put({"trip_id": f"share:{token}", "status": "meta", "rev": 0, "target": trip_id})
                     trip, _ = _mutate(trip_id, lambda t: (t.update(share_token=token), {"outcome": "applied"})[1])
                 return _resp(200, {"share_token": trip["share_token"]})
+            if sub == "/speak" and method == "POST":
+                from . import voice
+                lang = "hi" if body.get("lang") == "hi" else "en"
+                try:
+                    return _resp(200, voice.speak(_load(trip_id), lang))
+                except Exception as e:
+                    log.warning("polly failed: %s", e)
+                    return _resp(502, {"error": "Voice is unavailable right now.",
+                                       "text": voice.script(_load(trip_id), lang)})
             if sub == "/refresh" and method == "POST":
                 trip, res = _refresh(trip_id, force=bool(body.get("force", True)))
                 return _resp(200, {"result": res, "trip": trip})

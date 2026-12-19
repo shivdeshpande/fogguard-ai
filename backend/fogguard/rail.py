@@ -256,6 +256,8 @@ def live_status(number: str, start_date: str, watch_station: str) -> dict:
         res.update(state="not_started", delay_min=None, ts=None)
         return res
     if w is not None:
+        if w.get("platform"):
+            res["platform"] = str(w["platform"])  # expected arrival platform (verify on station boards)
         w_status = str(w.get("status", "")).lower()
         w_seq = w.get("sequence")
         arr_delay = _first(w, "delayArrival", "arrivalDelay")

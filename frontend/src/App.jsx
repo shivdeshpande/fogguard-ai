@@ -102,6 +102,13 @@ function MainApp() {
       ? { ...prefs, ...liveSpec, mode: "live" }
       : { ...spec, scenario: scenario || undefined, alert_email: spec.alert_email || undefined };
     const t = await api.createTrip(body);
+    rememberTrip(t);
+    setTrip(t);
+    setLast(null);
+  });
+  const reopen = (id) => run(async () => {
+    const t = await api.getTrip(id);
+    setMode(t.mode === "live" ? "live" : "demo");
     setTrip(t);
     setLast(null);
   });
@@ -154,7 +161,7 @@ function MainApp() {
       {showEval && <Evaluation />}
       {!trip ? (
         <Setup tt={tt} spec={spec} setSpec={setSpec} onStart={start} busy={busy} scenarios={scenarios}
-          mode={mode} setMode={setMode} liveSpec={liveSpec} setLiveSpec={setLiveSpec} setErr={setErr} />
+          mode={mode} setMode={setMode} liveSpec={liveSpec} setLiveSpec={setLiveSpec} setErr={setErr} onReopen={reopen} />
       ) : (
         <Dashboard trip={trip} last={last} busy={busy} onNext={next} onSend={send} tt={tt} lang={lang}
           onLive={live} onRefresh={refresh} playing={playing} setPlaying={setPlaying}
@@ -170,7 +177,30 @@ function MainApp() {
   );
 }
 
-function Setup({ tt, spec, setSpec, onStart, busy, scenarios, mode, setMode, liveSpec, setLiveSpec, setErr }) {
+const RECENT_KEY = "fogguard.recentTrips";
+function recentTrips() {
+  try { return JSON.parse(localStorage.getItem(RECENT_KEY) || "[]"); } catch { return []; }
+}
+function rememberTrip(t) {
+  const label = `${t.names?.[t.origin] || t.origin} → ${t.names?.[t.destination] || t.destination} · ${t.legs.inbound.train_id}${t.mode === "live" ? "" : " (demo)"}`;
+  const list = [{ id: t.trip_id, label, date: t.service_date, mode: t.mode }, ...recentTrips().filter((x) => x.id !== t.trip_id)].slice(0, 8);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch { /* private mode */ }
+}
+
+function RecentTrips({ onReopen }) {
+  const list = recentTrips();
+  if (!list.length) return null;
+  return (
+    <div className="recent">
+      <div className="tiny muted">RECENT TRIPS ON THIS DEVICE</div>
+      <div className="row gap wrap">
+        {list.map((x) => <button key={x.id} className="small-btn" onClick={() => onReopen(x.id)}>{x.label} · {x.date}</button>)}
+      </div>
+    </div>
+  );
+}
+
+function Setup({ tt, spec, setSpec, onStart, busy, scenarios, mode, setMode, liveSpec, setLiveSpec, setErr, onReopen }) {
   const set = (k, v) => setSpec({ ...spec, [k]: v });
   const setPref = (k, v) => setSpec({ ...spec, prefs: { ...spec.prefs, [k]: v } });
   return (
@@ -182,12 +212,13 @@ function Setup({ tt, spec, setSpec, onStart, busy, scenarios, mode, setMode, liv
           <button className={mode === "demo" ? "tab on" : "tab"} onClick={() => setMode("demo")}>Demo replay</button>
         </div>
       </div>
+      <RecentTrips onReopen={onReopen} />
       <h1>{mode === "live" ? "Track a real two-train journey" : "Replay the fog storyboard"}</h1>
       <p className="muted">{mode === "live"
         ? "Pick real trains. FogGuard watches the first train's running status and the fog at your change station, and replans the second leg before you miss it."
         : "Illustrative trains and scripted events, for demos and recordings."}</p>
       {mode === "live"
-        ? <LiveFields liveSpec={liveSpec} setLiveSpec={setLiveSpec} setErr={setErr} />
+        ? <LiveFields liveSpec={liveSpec} setLiveSpec={setLiveSpec} setErr={setErr} transfer={spec.transfer_min} />
         : <DemoFields tt={tt} spec={spec} set={set} scenarios={scenarios} />}
       <div className="grid3">
         <label>Passenger<input value={spec.passenger_name} onChange={(e) => set("passenger_name", e.target.value)} /></label>
@@ -289,7 +320,15 @@ const fmtTrain = (t) => `${t.number} ${t.name} · ${t.from} ${t.dep.slice(11, 16
 const istDate = (d) => new Date(new Date(d).getTime() + 5.5 * 3600000).toISOString().slice(0, 10);
 const xferNote = (t) => (t.extra_transfer_min ? ` · +${t.extra_transfer_min} min cross-town` : "");
 
-function LiveFields({ liveSpec, setLiveSpec, setErr }) {
+// Minutes between the first train's scheduled arrival (+ transfer) and the connection.
+function bufferNote(arr1, t, transfer) {
+  const buf = Math.round((new Date(t.dep) - new Date(arr1)) / 60000 - transfer - (t.extra_transfer_min || 0));
+  const h = Math.floor(buf / 60), m = buf % 60;
+  const txt = buf >= 120 ? `${h}h buffer` : `${h ? h + "h " : ""}${m} min buffer`;
+  return buf < 30 ? ` · ${txt}, tight if fog delays the first train` : ` · ${txt}`;
+}
+
+function LiveFields({ liveSpec, setLiveSpec, setErr, transfer }) {
   const [a, setA] = useState(null);
   const [b, setB] = useState(null);
   const [c, setC] = useState(null);
@@ -353,7 +392,7 @@ function LiveFields({ liveSpec, setLiveSpec, setErr }) {
                 {leg2.map((t) => {
                   const arr1 = leg1.find((x) => x.number === pick1)?.arr || "";
                   const when = t.dep.slice(0, 10) !== arr1.slice(0, 10) ? "Tomorrow · " : "";
-                  return <option key={t.id} value={t.id}>{when}{fmtTrain(t)}{xferNote(t)}</option>;
+                  return <option key={t.id} value={t.id}>{when}{fmtTrain(t)}{xferNote(t)}{bufferNote(arr1, t, transfer)}</option>;
                 })}
               </select>
             </label>
@@ -448,6 +487,7 @@ function Dashboard({ trip, last, busy, onNext, onSend, onReset, tt, lang, onLive
                 {plan.backup_train_id && <button disabled={busy} onClick={() => onSend({ type: "approve", source: "passenger", payload: { train_id: plan.backup_train_id } })}>Choose backup</button>}
               </div>
             )}
+            <Listen trip={trip} />
             <div className="tiny muted">Passenger confirmation required. Ticket availability still needs verification.</div>
           </section>
 
@@ -622,6 +662,27 @@ function Controls({ trip, busy, onNext, onSend, onReset, last, total, onLive, pl
   );
 }
 
+function Listen({ trip }) {
+  const [state, setState] = useState("");
+  const play = async (lang) => {
+    setState(lang === "hi" ? "तैयार हो रहा है…" : "Preparing…");
+    try {
+      const r = await api.speak(trip.trip_id, lang);
+      const audio = new Audio(`data:audio/mpeg;base64,${r.audio_b64}`);
+      audio.onended = () => setState("");
+      await audio.play();
+      setState(lang === "hi" ? "चल रहा है" : "Playing");
+    } catch (e) { setState(e.message); }
+  };
+  return (
+    <div className="row gap">
+      <button className="small-btn" onClick={() => play("en")}>Listen</button>
+      <button className="small-btn" onClick={() => play("hi")}>सुनें (Hindi)</button>
+      {state && <span className="tiny muted">{state}</span>}
+    </div>
+  );
+}
+
 function ShareCard({ trip }) {
   const [token, setToken] = useState(trip.share_token);
   const [notify, setNotify] = useState(trip.notify);
@@ -710,6 +771,7 @@ function LivePanel({ trip, busy, onRefresh }) {
           : st.current?.name ? `${trip.legs.inbound.train_id} last seen near ${st.current.name}${st.delay_min != null ? `, ${st.delay_min >= 0 ? "+" : ""}${Math.round(st.delay_min)} min` : ""}${st.ts ? ` (${hhmm(st.ts)})` : ""}.`
           : "Waiting for the first running-status report."}
       </div>
+      {st.platform && !trip.world.inbound_arrived_at && <div className="small">Expected on <b>platform {st.platform}</b> at {trip.names?.[trip.interchange]} (check station boards).</div>}
       {lv.error && <div className="small bad">{lv.error}</div>}
       <div className="tiny muted">
         {lv.last_poll ? `Last checked ${hhmm(lv.last_poll)} · ` : ""}{lv.next_poll_note || ""}{lv.polls != null ? ` · ${lv.polls} live checks` : ""}

@@ -29,6 +29,7 @@ export const api = {
   notify: (id, email) => call("POST", `/trips/${id}/notify`, { email }),
   notifyStatus: (id) => call("GET", `/trips/${id}/notify`),
   share: (id) => call("POST", `/trips/${id}/share`),
+  speak: (id, lang) => call("POST", `/trips/${id}/speak`, { lang }),
   shareView: (token) => call("GET", `/share/${token}`),
   refresh: (id, force = true) => call("POST", `/trips/${id}/refresh`, { force }),
 };
