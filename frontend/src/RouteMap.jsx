@@ -70,6 +70,7 @@ function AwsMap({ data }) {
         container: el.current,
         style: `https://maps.geo.${REGION}.amazonaws.com/v2/styles/Monochrome/descriptor?key=${KEY}&color-scheme=Dark`,
         bounds, fitBoundsOptions: { padding: 40 }, attributionControl: { compact: true },
+        preserveDrawingBuffer: true, // lets screenshots and screen recorders capture the map
       });
       map.current.on("load", () => draw(map.current, maplibregl, data));
     })();
