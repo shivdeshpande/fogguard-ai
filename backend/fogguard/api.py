@@ -5,6 +5,7 @@ Routes (HTTP API):
   GET  /timetable
   GET  /stations?q=                 search the all-India station index
   GET  /trains/between?from=&to=&date=   real services (RailRadar), cached
+  GET  /trains/onward?from=&to=&arrival= connection options after an arrival (same ids as live trips)
   GET  /rail/status                 live-data configuration and daily budget
   POST /trips                       create a trip: demo (replay/manual) or {"mode": "live", ...}
   POST /trips/{id}/refresh          live trips: fetch weather + running status now
@@ -98,6 +99,18 @@ def api_handler(event, context=None):
                              {"error": str(e), "code": e.code})
             return _resp(200, {"from": query["from"].upper(), "to": query["to"].upper(), "date": query["date"],
                                "trains": rows})
+        if path == "/trains/onward" and method == "GET":
+            # Connection options exactly as a live trip will see them (same ids, cross-station transfers).
+            from . import livetrip
+            from . import timeutil as tu
+            try:
+                rows = livetrip.onward_options(query["from"].upper(), query["to"].upper(), tu.parse(query["arrival"]))
+            except KeyError as e:
+                return _resp(400, {"error": f"Missing query parameter {e.args[0]}"})
+            except rail.RailError as e:
+                return _resp(503 if e.code in ("NOT_CONFIGURED", "BUDGET", "NETWORK") else 502,
+                             {"error": str(e), "code": e.code})
+            return _resp(200, {"trains": rows})
         if path == "/trips" and method == "POST":
             if body.get("mode") == "live":
                 from . import livetrip

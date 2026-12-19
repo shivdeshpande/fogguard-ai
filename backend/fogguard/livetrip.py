@@ -6,6 +6,7 @@ resulting events are then applied by the deterministic engine exactly like repla
 from __future__ import annotations
 
 import logging
+import math
 from datetime import date, datetime, timedelta
 
 from . import data_access as da
@@ -23,15 +24,36 @@ def _next_day(day: str) -> str:
     return (date.fromisoformat(day) + timedelta(days=1)).isoformat()
 
 
+def cross_station_min(a: str, b: str) -> int:
+    """Extra minutes to get between two stations of the same city (0 if same station).
+
+    Rough door-to-door estimate by metro/taxi: 25 min + 3 min per km, capped at 90.
+    """
+    if a == b:
+        return 0
+    sa, sb = da.station(a), da.station(b)
+    if not sa or not sb:
+        return 60
+    lat1, lon1, lat2, lon2 = map(math.radians, (sa["lat"], sa["lon"], sb["lat"], sb["lon"]))
+    km = 6371 * 2 * math.asin(math.sqrt(math.sin((lat2 - lat1) / 2) ** 2
+                                        + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2))
+    return int(min(90, 25 + 3 * km))
+
+
 def onward_options(interchange: str, destination: str, arrival: datetime) -> list[dict]:
-    """Services from the interchange on the arrival date, plus the next day when arriving late."""
+    """Services from the interchange city on the arrival date (plus the next day when arriving late).
+
+    Trains leaving from another station in the same city get `extra_transfer_min` for the cross-town trip.
+    """
     day = arrival.date().isoformat()
-    rows = list(rail.trains_between(interchange, destination, day))
+    # Drop services that leave well before the first train is even due (it can't be that early).
+    earliest = tu.add_min(arrival, -60)
+    rows = [r for r in rail.trains_between(interchange, destination, day) if tu.parse(r["dep"]) >= earliest]
     if arrival.hour >= 15:
         seen = {r["number"] for r in rows}
         for r in rail.trains_between(interchange, destination, _next_day(day)):
             rows.append({**r, "id": r["number"] if r["number"] not in seen else f"{r['number']}+1"})
-    return rows
+    return [{**r, "leg": "onward", "extra_transfer_min": cross_station_min(interchange, r["from"])} for r in rows]
 
 
 def build_spec(body: dict) -> dict:
@@ -50,18 +72,18 @@ def build_spec(body: dict) -> dict:
     inbound = next((t for t in inbound_rows if t["number"] == inbound_no), None)
     if not inbound:
         raise ValueError(f"Train {inbound_no} does not run {origin} → {interchange} on {day}.")
+    interchange = inbound["to"]  # the station the first train actually reaches (city search)
     onward_rows = onward_options(interchange, destination, tu.parse(inbound["arr"]))
     if not any(t["id"] == onward_id for t in onward_rows):
         raise ValueError(f"Train {onward_id} is not a {interchange} → {destination} service after your arrival.")
-    stations = {c: {k: v for k, v in (da.station(c) or {}).items() if k in ("name", "lat", "lon")}
-                for c in (origin, interchange, destination)}
+    inbound = {**inbound, "leg": "inbound"}
     return {
         **{k: body[k] for k in ("passenger_name", "transfer_min", "priority", "max_risk", "prefs") if k in body},
         "mode": "live",
         "service_date": day,
         "inbound_train": inbound["id"],
         "onward_train": onward_id,
-        "catalog": {"trains": [inbound] + onward_rows, "stations": stations, "source": "RailRadar"},
+        "catalog": {"trains": [inbound] + onward_rows, "source": "RailRadar"},
         "live": {"provider": "RailRadar", "inbound_number": inbound["number"], "start_date": inbound["start_date"],
                  "last_poll": None, "last": None, "last_ts": None, "error": None, "polls": 0,
                  "last_weather": None},

@@ -276,8 +276,9 @@ function StationPicker({ label, value, onPick }) {
 }
 
 // Server timestamps are IST ISO strings ("2026-12-20T09:15+05:30"), so date/hour can be read directly.
-const fmtTrain = (t) => `${t.number} ${t.name} · ${t.dep.slice(11, 16)} → ${t.arr.slice(11, 16)}${t.arr.slice(0, 10) !== t.dep.slice(0, 10) ? " (+1)" : ""}`;
+const fmtTrain = (t) => `${t.number} ${t.name} · ${t.from} ${t.dep.slice(11, 16)} → ${t.to} ${t.arr.slice(11, 16)}${t.arr.slice(0, 10) !== t.dep.slice(0, 10) ? " (+1)" : ""}`;
 const istDate = (d) => new Date(new Date(d).getTime() + 5.5 * 3600000).toISOString().slice(0, 10);
+const xferNote = (t) => (t.extra_transfer_min ? ` · +${t.extra_transfer_min} min cross-town` : "");
 
 function LiveFields({ liveSpec, setLiveSpec, setErr }) {
   const [a, setA] = useState(null);
@@ -307,17 +308,10 @@ function LiveFields({ liveSpec, setLiveSpec, setErr }) {
     if (!t) return;
     setLoading(true); setErr("");
     try {
-      const day = t.arr.slice(0, 10);
-      const r = await api.between(b.code, c.code, day);
-      let rows = r.trains.filter((x) => new Date(x.dep) > new Date(t.arr));
-      if (Number(t.arr.slice(11, 13)) >= 15) {
-        const next = istDate(new Date(`${day}T12:00+05:30`).getTime() + 86400000);
-        const r2 = await api.between(b.code, c.code, next);
-        const seen = new Set(rows.map((x) => x.number));
-        rows = rows.concat(r2.trains.map((x) => ({ ...x, id: seen.has(x.number) ? `${x.number}+1` : x.number })));
-      }
+      // The server applies the same rules a live trip uses (next-day options, cross-station transfers).
+      const rows = (await api.onward(t.to, c.code, t.arr)).trains.filter((x) => x.dep > t.arr);
       setLeg2(rows);
-      if (!rows.length) setErr(`No ${b.code} → ${c.code} trains after ${hhmm(t.arr)}.`);
+      if (!rows.length) setErr(`No ${t.to} → ${c.code} trains after ${hhmm(t.arr)}.`);
     } catch (e) { setErr(e.message); } finally { setLoading(false); api.railStatus().then(setStatus).catch(() => {}); }
   };
   const chooseLeg2 = (id) => {
@@ -344,10 +338,14 @@ function LiveFields({ liveSpec, setLiveSpec, setErr }) {
             </select>
           </label>
           {leg2 && (
-            <label>Leg 2 · {b.code} → {c.code}
+            <label>Leg 2 · {leg1.find((x) => x.number === pick1)?.to} → {c.code}
               <select value={pick2} onChange={(e) => chooseLeg2(e.target.value)}>
                 <option value="">Choose your connecting train</option>
-                {leg2.map((t) => <option key={t.id} value={t.id}>{fmtTrain(t)}</option>)}
+                {leg2.map((t) => {
+                  const arr1 = leg1.find((x) => x.number === pick1)?.arr || "";
+                  const when = t.dep.slice(0, 10) !== arr1.slice(0, 10) ? "Tomorrow · " : "";
+                  return <option key={t.id} value={t.id}>{when}{fmtTrain(t)}{xferNote(t)}</option>;
+                })}
               </select>
             </label>
           )}
@@ -408,7 +406,8 @@ function Dashboard({ trip, last, busy, onNext, onSend, onReset, tt, lang, onLive
               <tbody>
                 {trip.alternatives.map((a) => (
                   <tr key={a.train_id} className={a.active ? "active" : a.status !== "open" ? "dim" : ""}>
-                    <td>{a.name}<div className="small muted">{a.train_id}</div></td>
+                    <td>{a.name}<div className="small muted">{a.train_id}{a.from && a.from !== trip.interchange
+                      ? <span className="warn"> · from {trip.names?.[a.from] || a.from}, +{Math.round(a.extra_transfer_min)} min to get there</span> : null}</div></td>
                     <td className={a.status === "cancelled" ? "strike" : ""}>{hhmm(a.dep)}{dayMark(a.dep, trip.legs.inbound.sched_arr)}{a.dep_delay_min ? <span className="small bad"> +{a.dep_delay_min}</span> : null}</td>
                     <td>{hhmm(a.arr)}{dayMark(a.arr, trip.legs.inbound.sched_arr)}</td>
                     <td style={{ color: a.p_miss == null ? "var(--muted)" : a.p_miss > 0.2 ? "var(--bad)" : "var(--ok)" }}>{pct(a.p_miss)}</td>

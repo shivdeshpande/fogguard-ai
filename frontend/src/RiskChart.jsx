@@ -23,7 +23,9 @@ export default function RiskChart({ risk }) {
     ? `M${x(cutoff)},${H - 30} ` + missPts.map((p) => `L${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ") + ` L${missPts.at(-1)[0]},${H - 30} Z`
     : "";
   const ticks = [];
-  const step = 20 * 60000;
+  // ~6 ticks whatever the span (a next-morning connection can be 8 hours out).
+  const span = (hi - lo) / 60000;
+  const step = ([10, 20, 30, 60, 120, 180].find((m) => span / m <= 7) || 240) * 60000;
   for (let t = Math.ceil(lo / step) * step; t <= hi; t += step) ticks.push(t);
   const label = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" });
   return (

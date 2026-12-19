@@ -104,7 +104,7 @@ def budget_left() -> int:
     return left
 
 
-def _get(path: str, params: dict | None = None, timeout: float = 12.0) -> dict:
+def _get(path: str, params: dict | None = None, timeout: float = 10.0) -> dict:
     key = api_key()
     if not key:
         raise RailError("Live rail data is not configured (no RailRadar API key).", code="NOT_CONFIGURED")
@@ -115,9 +115,17 @@ def _get(path: str, params: dict | None = None, timeout: float = 12.0) -> dict:
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}", "Accept": "application/json",
                                                "User-Agent": "fogguard/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            body = json.load(resp)
-            _record_call(resp.headers.get("X-RateLimit-Remaining-Month"))
+        for attempt in (1, 2):  # one retry: connections to the API occasionally fail to open
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    body = json.load(resp)
+                    _record_call(resp.headers.get("X-RateLimit-Remaining-Month"))
+                break
+            except urllib.error.HTTPError:
+                raise
+            except (urllib.error.URLError, TimeoutError):
+                if attempt == 2:
+                    raise
     except urllib.error.HTTPError as e:
         try:
             err = json.load(e)
@@ -166,17 +174,20 @@ def _at(day: str, hhmm: str, plus_days: int = 0) -> datetime:
 
 # ------------------------------------------------------------------ trains between stations
 
-def trains_between(frm: str, to: str, day: str) -> list[dict]:
+def trains_between(frm: str, to: str, day: str, by_city: bool = True) -> list[dict]:
     """Services leaving `frm` on `day` (IST date) that call at `to` later.
 
+    by_city=True searches every station in both cities (e.g. New Delhi, Old Delhi, Sarai Rohilla,
+    Nizamuddin), so each row carries its own actual `from`/`to` station codes.
     Returns catalogue rows: {id, number, name, from, to, dep, arr (ISO), start_date, days}.
     """
     frm, to = frm.upper(), to.upper()
-    ck = f"meta:between:{frm}:{to}:{day}"
+    ck = f"meta:between:{frm}:{to}:{day}:{'city' if by_city else 'stn'}"
     cached = _store().get(ck)
     if cached and tu.minutes_between(tu.parse(cached["fetched_at"]), datetime.now(tu.IST)) < CACHE_HOURS * 60:
         return cached["trains"]
-    data = _get(f"/v1/trains/between/{frm}/{to}", {"date": day})
+    params = {"date": day, **({"byCity": "true"} if by_city else {})}
+    data = _get(f"/v1/trains/between/{frm}/{to}", params)
     raw = data.get("trains", []) if isinstance(data, dict) else data
     out = []
     for item in raw or []:
@@ -193,8 +204,13 @@ def trains_between(frm: str, to: str, day: str) -> list[dict]:
         if arr_at <= dep_at:  # overnight even when day offsets are missing
             arr_at = tu.add_min(arr_at, 1440)
         start = (date.fromisoformat(day) - timedelta(days=from_day - 1)).isoformat()
+        f_code = str(_first(item, "from.code", default=frm)).upper()
+        t_code = str(_first(item, "to.code", default=to)).upper()
         out.append({"id": number, "number": number, "name": str(_first(tr, "name", "trainName", default=number)),
-                    "from": frm, "to": to, "dep": tu.iso(dep_at), "arr": tu.iso(arr_at), "start_date": start,
+                    "from": f_code, "to": t_code,
+                    "from_name": _first(item, "from.name", default=da.station_name(f_code)),
+                    "to_name": _first(item, "to.name", default=da.station_name(t_code)),
+                    "dep": tu.iso(dep_at), "arr": tu.iso(arr_at), "start_date": start,
                     "days": tu.DAY_NAMES, "live": True,
                     "duration_min": round(tu.minutes_between(dep_at, arr_at))})
     out.sort(key=lambda t: t["dep"])
@@ -242,9 +258,11 @@ def live_status(number: str, start_date: str, watch_station: str) -> dict:
     if w is not None:
         w_status = str(w.get("status", "")).lower()
         w_seq = w.get("sequence")
-        arr_delay = _first(w, "delayArrival", "arrivalDelay", "delayDeparture")
+        arr_delay = _first(w, "delayArrival", "arrivalDelay")
         if arr_delay is not None and w_status in ("upcoming", "", "scheduled", "expected"):
+            # RailRadar predicts the arrival at each upcoming halt (provenance "predicted").
             res["delay_min"] = float(arr_delay)
+            res["predicted_arrival"] = _first(w, "actualArrival")
         passed = w_status in ("arrived", "departed", "at-station", "passed") or (
             cur_seq is not None and w_seq is not None and int(cur_seq) > int(w_seq))
         at_now = cur_code == watch and str(cur.get("status", "")).lower() in ("at-station", "arrived")

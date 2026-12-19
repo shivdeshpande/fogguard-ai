@@ -13,8 +13,13 @@ def onward_candidates(interchange: str, destination: str, service_date: str,
                       trains: list[dict] | None = None) -> list[dict]:
     day = tu.day_name(service_date)
     out = []
-    for t in trains if trains is not None else da.timetable()["trains"]:
-        if t["from"] != interchange or t["to"] != destination:
+    pool = trains if trains is not None else da.timetable()["trains"]
+    by_leg = any(t.get("leg") for t in pool)  # live catalogues mark the onward options explicitly
+    for t in pool:
+        if by_leg:
+            if t.get("leg") != "onward":
+                continue
+        elif t["from"] != interchange or t["to"] != destination:
             continue
         out.append({**t, "runs_today": day in t["days"]})
     return sorted(out, key=lambda t: tu.parse(t["dep"], service_date))
@@ -39,8 +44,10 @@ def rank_alternatives(*, interchange: str, destination: str, service_date: str, 
             arr = tu.add_min(arr, 24 * 60)
         late = float((dep_delays or {}).get(t["id"], 0))
         dep, arr = tu.add_min(sched_dep, late), tu.add_min(arr, late)
+        extra = float(t.get("extra_transfer_min", 0))
         row = {"train_id": t["id"], "name": t["name"], "dep": tu.iso(dep), "arr": tu.iso(arr),
-               "sched_dep": tu.iso(sched_dep), "dep_delay_min": late}
+               "sched_dep": tu.iso(sched_dep), "dep_delay_min": late, "from": t["from"],
+               "extra_transfer_min": extra}
         if not t["runs_today"]:
             row.update(status="not_running", decision="NOT RUNNING", p_miss=None)
         elif t["id"] in cancelled:
@@ -48,7 +55,7 @@ def rank_alternatives(*, interchange: str, destination: str, service_date: str, 
         elif dep <= now:
             row.update(status="departed", decision="DEPARTED", p_miss=None)
         else:
-            est = rk.estimate(eta, sigma_min, transfer_min, dep, transfer_sigma_min)
+            est = rk.estimate(eta, sigma_min, transfer_min + extra, dep, transfer_sigma_min)
             row.update(status="open", p_miss=round(est.p_miss, 4), slack_min=round(est.slack_min, 1),
                        decision="OPTION")
         rows.append(row)

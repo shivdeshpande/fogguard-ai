@@ -24,6 +24,7 @@ export const api = {
   ask: (id, question) => call("POST", `/trips/${id}/ask`, { question }),
   stations: (q) => call("GET", `/stations?q=${encodeURIComponent(q)}`),
   between: (from, to, date) => call("GET", `/trains/between?from=${from}&to=${to}&date=${date}`),
+  onward: (from, to, arrival) => call("GET", `/trains/onward?from=${from}&to=${to}&arrival=${encodeURIComponent(arrival)}`),
   railStatus: () => call("GET", "/rail/status"),
   refresh: (id, force = true) => call("POST", `/trips/${id}/refresh`, { force }),
 };

@@ -171,3 +171,54 @@ def test_poll_interval_tightens_near_arrival():
 def test_demo_trips_unchanged():
     t = engine.create_trip({"scenario": "fog_demo"})
     assert t["mode"] == "demo" and t["catalog"] is None and t["plan"]["train_id"] == "OUT-0910"
+
+
+# Trimmed from a real RailRadar response (12016 on 2026-12-19, captured while running).
+REAL_LIVE = {
+    "trainNumber": "12016", "startDate": "2026-12-19", "lastUpdatedAt": "2026-12-19T19:07:06+05:30",
+    "status": "running", "isLive": True, "trackingMode": "real-time", "delayMinutes": 4,
+    "previousHalt": {"stationCode": "BKI", "stationName": "Bandikui Jn", "sequence": 37},
+    "nextHalt": {"stationCode": "AWR", "stationName": "Alwar Jn", "sequence": 45},
+    "currentLocation": {"stationCode": "SRRG", "stationName": "Surergoth", "sequence": 40, "status": "at-station",
+                        "isHalt": False, "speedKmh": 0, "delayMinutes": 4},
+    "route": [
+        {"sequence": 24, "stationCode": "JP", "isHalt": True, "status": "departed",
+         "scheduledDeparture": "2026-12-19T17:35:00+05:30", "actualDeparture": "2026-12-19T17:39:13+05:30"},
+        {"sequence": 77, "stationCode": "NDLS", "isHalt": True, "status": "upcoming",
+         "scheduledArrival": "2026-12-19T22:30:00+05:30", "actualArrival": "2026-12-19T22:15:00+05:30",
+         "delayArrival": -15, "provenance": "predicted"},
+    ],
+}
+
+
+def test_real_response_uses_predicted_arrival_at_interchange(monkeypatch):
+    store._store = store.MemoryStore()
+    monkeypatch.setenv("RAILRADAR_API_KEY", "k")
+    monkeypatch.setattr(rail, "_get", lambda p, params=None, timeout=0: REAL_LIVE)
+    st = rail.live_status("12016", "2026-12-19", "NDLS")
+    assert st["state"] == "running"
+    assert st["delay_min"] == -15  # predicted arrival at NDLS, not the current +4
+    assert st["current"]["name"] == "Surergoth"
+    assert st["ts"].startswith("2026-12-19T19:07")
+    store._store = None
+
+
+def test_cross_station_transfer_counts_in_risk():
+    assert livetrip.cross_station_min("NDLS", "NDLS") == 0
+    near = livetrip.cross_station_min("NDLS", "DLI")    # ~2 km apart
+    far = livetrip.cross_station_min("NDLS", "NZM")     # ~7 km apart
+    assert 25 <= near < far <= 90
+    sd = "2026-12-20"
+    trains = [
+        {"id": "A", "name": "Same station", "from": "NDLS", "to": "CDG", "dep": f"{sd}T10:40", "arr": f"{sd}T14:00",
+         "days": tu.DAY_NAMES, "leg": "onward", "extra_transfer_min": 0},
+        {"id": "B", "name": "Other station", "from": "NZM", "to": "CDG", "dep": f"{sd}T10:40", "arr": f"{sd}T14:00",
+         "days": tu.DAY_NAMES, "leg": "onward", "extra_transfer_min": far},
+    ]
+    from fogguard import routing
+    rows = routing.rank_alternatives(interchange="NDLS", destination="CDG", service_date=sd,
+                                     now=tu.parse(f"{sd}T08:00"), eta=tu.parse(f"{sd}T09:50"), sigma_min=15,
+                                     transfer_min=15, cancelled=set(), trains=trains)
+    by = {r["train_id"]: r for r in rows}
+    assert by["B"]["p_miss"] > by["A"]["p_miss"]
+    assert rows[0]["train_id"] == "A"

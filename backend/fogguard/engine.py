@@ -39,7 +39,7 @@ def create_trip(spec: dict) -> dict:
         onward = da.train(spec.get("onward_train", "OUT-0910"), holder)
     except KeyError as e:
         raise TripError(str(e)) from e
-    if inbound["to"] != onward["from"]:
+    if inbound["to"] != onward["from"] and "extra_transfer_min" not in onward:
         raise TripError("The onward train must leave from the station where the inbound train arrives.")
     if tu.day_name(service_date) not in onward["days"]:
         raise TripError(f"{onward['name']} does not run on {tu.day_name(service_date)}.")
@@ -77,7 +77,11 @@ def create_trip(spec: dict) -> dict:
             "max_risk": float(spec.get("max_risk", 0.2)),
             "prefs": spec.get("prefs", {}),
         },
-        "names": {c: da.station_name(c) for c in (inbound["from"], inbound["to"], onward["to"])},
+        "names": {inbound["from"]: inbound.get("from_name") or da.station_name(inbound["from"]),
+                  inbound["to"]: inbound.get("to_name") or da.station_name(inbound["to"]),
+                  onward["to"]: onward.get("to_name") or da.station_name(onward["to"]),
+                  **({onward["from"]: onward.get("from_name") or da.station_name(onward["from"])}
+                     if onward["from"] != inbound["to"] else {})},
         "origin": inbound["from"],
         "interchange": inbound["to"],
         "destination": onward["to"],
@@ -104,7 +108,9 @@ def create_trip(spec: dict) -> dict:
         "timeline": [],
         "replay": {"scenario": scenario, "cursor": 0} if scenario else None,
     }
-    _evaluate(trip, event_type="created")
+    created_actions = _evaluate(trip, event_type="created")
+    if created_actions:  # e.g. the chosen connection is already too risky: explain it straight away
+        trip["narration"] = agents.narrate(trip)
     trip["timeline"].append(_timeline_entry(trip, None, "created",
                                             f"Monitoring {inbound['name']} → {onward['name']} via {da.station_name(trip['interchange'])}"))
     return trip
@@ -254,7 +260,7 @@ def _evaluate(trip: dict, event_type: str) -> list[str]:
     # Boarded? (inbound arrived in time and the planned train has left)
     if arrived and active and active["status"] == "departed":
         dep = tu.parse(active["dep"])
-        if tu.add_min(eta, p["transfer_min"]) <= dep:
+        if tu.add_min(eta, p["transfer_min"] + active.get("extra_transfer_min", 0)) <= dep:
             if not w["onboard"]:
                 actions.append(f"Passenger on board {plan['train_id']}")
             w["onboard"] = True
@@ -279,10 +285,11 @@ def _evaluate(trip: dict, event_type: str) -> list[str]:
         reason = f"{previous_train} has already departed without the passenger."
         reason_hi = f"{previous_train} यात्री के बिना निकल चुकी है।"
     elif active["p_miss"] > p["max_risk"]:
+        xfer = int(p["transfer_min"] + active.get("extra_transfer_min", 0))
         reason = (f"Miss risk for {previous_train} is {rk.fmt_pct(active['p_miss'])} "
-                  f"(ETA {tu.hhmm(eta)} + {int(p['transfer_min'])} min transfer vs {tu.hhmm(active['dep'])} departure).")
+                  f"(ETA {tu.hhmm(eta)} + {xfer} min transfer vs {tu.hhmm(active['dep'])} departure).")
         reason_hi = (f"{previous_train} छूटने का जोखिम {rk.fmt_pct(active['p_miss'])} है "
-                     f"(आगमन {tu.hhmm(eta)} + {int(p['transfer_min'])} मिनट प्लेटफ़ॉर्म बदलना, प्रस्थान {tu.hhmm(active['dep'])})।")
+                     f"(आगमन {tu.hhmm(eta)} + {xfer} मिनट प्लेटफ़ॉर्म बदलना, प्रस्थान {tu.hhmm(active['dep'])})।")
     elif w.pop("rerank_requested", False) and recommended and recommended["train_id"] != previous_train \
             and plan["status"] != "approved":
         reason = f"Priority changed to '{p['priority']}'; {recommended['train_id']} now ranks first."
@@ -317,7 +324,8 @@ def _evaluate(trip: dict, event_type: str) -> list[str]:
 
     active = by_id.get(plan["train_id"])
     if active and active["status"] == "open":
-        est = rk.estimate(eta, sigma, p["transfer_min"], tu.parse(active["dep"]), p["transfer_sigma_min"])
+        est = rk.estimate(eta, sigma, p["transfer_min"] + active.get("extra_transfer_min", 0), tu.parse(active["dep"]),
+                          p["transfer_sigma_min"])
         trip["risk"] = {**est.to_dict(), "data_age_min": round(age, 1), "arrived": arrived}
     else:
         trip["risk"] = {"p_miss": 1.0, "band": "high", "eta": tu.iso(eta), "sigma_min": round(sigma, 1),
@@ -330,10 +338,16 @@ def _evaluate(trip: dict, event_type: str) -> list[str]:
     # Delay Concierge: plan the wait at the interchange
     if active and active["status"] == "open" and trip["status"] == "monitoring":
         trip["itinerary"] = concierge.plan_wait(
-            station=trip["interchange"], eta=eta, transfer_min=p["transfer_min"], departure=tu.parse(active["dep"]),
+            station=trip["interchange"], eta=eta, transfer_min=p["transfer_min"] + active.get("extra_transfer_min", 0),
+            departure=tu.parse(active["dep"]),
             sigma_min=sigma, visibility_m=w["visibility_m"], prefs=p["prefs"], train_name=active["name"],
             destination_name=da.station_name(trip["destination"]),
             dest_arrival=active["arr"], replanned=plan["train_id"] != trip["legs"]["onward"]["train_id"])
+        if active.get("extra_transfer_min"):
+            trip["itinerary"]["tips"].insert(0, (
+                f"{active['name']} leaves from {da.station_name(active['from'])} ({active['from']}), not "
+                f"{da.station_name(trip['interchange'])}: allow about {int(active['extra_transfer_min'])} min "
+                "to get there by metro or taxi (already counted in the risk)."))
     else:
         trip["itinerary"] = None
 
@@ -362,7 +376,8 @@ def _maybe_alert(trip: dict, actions: list[str]) -> None:
         else:
             title = "New recommended train"
             bk = plan.get("backup_train_id")
-            msg = (f"Take {row['name']} at {tu.hhmm(row['dep'])} (arrives {tu.hhmm(row['arr'])}, miss risk "
+            where = (f" from {da.station_name(row['from'])}" if row.get("from") and row["from"] != trip["interchange"] else "")
+            msg = (f"Take {row['name']}{where} at {tu.hhmm(row['dep'])} (arrives {tu.hhmm(row['arr'])}, miss risk "
                    f"{rk.fmt_pct(row['p_miss'])}). {plan['reason']}"
                    + (f" Backup: {bk}." if bk else "") + " Check ticket availability; approve in FogGuard.")
             msg_hi = (f"नई सलाह: {row['name']} {tu.hhmm(row['dep'])} बजे लें (पहुँच {tu.hhmm(row['arr'])}, छूटने का जोखिम "
