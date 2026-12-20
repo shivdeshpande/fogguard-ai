@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import RiskChart from "./RiskChart";
 import RouteMap from "./RouteMap";
+import { RoadCard, TelegramButton, TrackRecord } from "./Standout";
 import { bandColor, fogLevel, hhmm, minsBetween, pct } from "./util";
 
 const DEFAULT_SPEC = {
@@ -33,6 +34,7 @@ function MainApp() {
   const [lang, setLang] = useState("en");
   const [playing, setPlaying] = useState(false);
   const [showEval, setShowEval] = useState(false);
+  const [showScore, setShowScore] = useState(false);
   const [mode, setMode] = useState("live");
   const [liveSpec, setLiveSpec] = useState(null);
   const tripRef = useRef(null);
@@ -158,6 +160,7 @@ function MainApp() {
           <span className="crumb">/ AGENTIC JOURNEY RECOVERY</span>
         </div>
         <div className="row gap">
+          <button className="small-btn" onClick={() => setShowScore(!showScore)}>{showScore ? "Hide track record" : "Track record"}</button>
           <button className="small-btn" onClick={() => setShowEval(!showEval)}>{showEval ? "Hide evaluation" : "Evaluation"}</button>
           <button className="small-btn" onClick={() => setLang(lang === "en" ? "hi" : "en")}>{lang === "en" ? "हिंदी" : "English"}</button>
           {health && <span className="pill">{health.llm ? `Agents: Bedrock (${health.model})` : "Agents: offline templates"}</span>}
@@ -168,6 +171,7 @@ function MainApp() {
         </div>
       </header>
       {err && <div className="error">{err}</div>}
+      {showScore && <TrackRecord />}
       {showEval && <Evaluation />}
       {!trip ? (
         <Setup tt={tt} spec={spec} setSpec={setSpec} onStart={start} busy={busy} scenarios={scenarios}
@@ -497,6 +501,11 @@ function Dashboard({ trip, last, busy, onNext, onSend, onReset, tt, lang, onLive
           sub={w.onboard ? `On board ${plan.train_id}` : `Plan v${plan.version} · ${plan.status}`} color={trip.status === "no_option" ? "var(--bad)" : "var(--ok)"} />
       </div>
 
+      {trip.graded?.n ? (
+        <div className="graded small">Graded on arrival: {trip.graded.n} predictions, average error <b>{trip.graded.mae} min</b>
+          {trip.graded.rr_mae != null ? ` (RailRadar's own: ${trip.graded.rr_mae} min)` : ""}
+          {trip.graded.cover80 != null ? `, ${Math.round(trip.graded.cover80 * 100)}% inside the 80% band` : ""}. Real outcomes tune the model for future trips.</div>
+      ) : null}
       <div className="cols">
         <div className="col">
           <RouteMap trip={trip} />
@@ -544,6 +553,7 @@ function Dashboard({ trip, last, busy, onNext, onSend, onReset, tt, lang, onLive
               "You'd arrive" assumes you aim for that train and take the next one if you miss it: the dot is the median arrival, the bar runs to the 90% arrival.</div>
           </section>
 
+          <RoadCard key={trip.trip_id} trip={trip} />
           <Concierge trip={trip} lang={lang} />
         </div>
 
@@ -797,6 +807,7 @@ function ShareCard({ trip }) {
           : <button className="small-btn" onClick={makeLink}>Create family tracking link</button>}
       </div>
       <div className="tiny muted">Read-only page for family: where the traveller is, the connection, and the message. No controls, no email shown.</div>
+      <TelegramButton trip={trip} />
       {notify ? (
         <div className="small">Email alerts to {notify.email}: <b>{label[notify.status] || notify.status}</b>
           {notify.status === "pending_confirmation" && <button className="small-btn" onClick={check}>I confirmed</button>}</div>
@@ -844,6 +855,7 @@ function ShareView({ token }) {
         )}
         {v.fog && v.fog.level !== "clear" && <p className="warn">{v.fog.source === "forecast" ? "Fog forecast" : "Fog"} at {st.interchange.name}: {v.fog.visibility_m} m visibility ({v.fog.level}).</p>}
         {v.family_message && <div className="alert"><div className="tiny muted">MESSAGE</div>{lang === "hi" && v.family_message_hi ? v.family_message_hi : v.family_message}</div>}
+        {v.telegram_url && <p><a className="small-btn tg" href={v.telegram_url} target="_blank" rel="noreferrer">Get these updates on Telegram</a></p>}
         <div className="tiny muted">This page refreshes every minute. Times are estimates; FogGuard never books or cancels tickets.</div>
       </section>
     </div>

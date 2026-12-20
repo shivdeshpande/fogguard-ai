@@ -33,4 +33,8 @@ export const api = {
   speak: (id, lang) => call("POST", `/trips/${id}/speak`, { lang }),
   shareView: (token) => call("GET", `/share/${token}`),
   refresh: (id, force = true) => call("POST", `/trips/${id}/refresh`, { force }),
+  road: (id) => call("GET", `/trips/${id}/road`),
+  telegram: (id) => call("POST", `/trips/${id}/telegram`),
+  scoreboard: () => call("GET", "/scoreboard"),
+  backtest: (train, date, station) => call("GET", `/grading/backtest?train=${encodeURIComponent(train)}&date=${date}&station=${encodeURIComponent(station)}`),
 };

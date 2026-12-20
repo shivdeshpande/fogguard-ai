@@ -289,7 +289,9 @@ def live_status(number: str, start_date: str, watch_station: str) -> dict:
         pts.append({"code": code, "name": r.get("stationName") or st["name"], "lat": st["lat"], "lon": st["lon"],
                     "status": str(r.get("status", "")).lower(), "halt": bool(r.get("isHalt")),
                     "eta": tu.iso(tu.parse(eta)) if eta and "T" in str(eta) else None,
-                    "km": r.get("distance")})
+                    "km": r.get("distance"),
+                    "sched": tu.iso(tu.parse(sa)) if (sa := _first(r, "scheduledArrival", "scheduledDeparture")) and "T" in str(sa) else None,
+                    "delay": _first(r, "delayArrival", "delayDeparture")})
     res["route"] = pts
     if status in ("completed", "reached", "terminated", "arrived") and res["state"] == "running":
         res["state"] = "completed"

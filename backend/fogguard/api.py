@@ -18,6 +18,12 @@ Routes (HTTP API):
   POST /trips/{id}/events           push a train / weather / cancellation / preference / approve event
   POST /trips/{id}/replay/next      deliver the next replay event (demo clock)
   POST /trips/{id}/ask              ask the Delay Concierge agent a question
+  GET  /trips/{id}/road             escape by road: taxi from the change station (Amazon Location routes + fog)
+  POST /trips/{id}/telegram         deep links to get this trip's alerts on Telegram (traveller / family)
+  POST /telegram/webhook            Telegram updates (secret-token header checked)
+  POST /telegram/setup              point the bot at this API and register its commands
+  GET  /scoreboard                  FogGuard's graded track record and what it has learned
+  GET  /grading/backtest?train=&date=&station=  grade the model on a real completed run
 """
 from __future__ import annotations
 
@@ -46,6 +52,10 @@ def _mask(body):
         if isinstance(body.get("notify"), dict) and body["notify"].get("email"):
             from .notifier import mask_email
             body = {**body, "notify": {**body["notify"], "email": mask_email(body["notify"]["email"])}}
+        if isinstance(body.get("telegram"), dict):
+            tgd = body["telegram"]
+            body = {**body, "telegram": {"linked": len([c for c in tgd.get("chats", []) if c.get("role") == "owner"]),
+                                         "watchers": len([c for c in tgd.get("chats", []) if c.get("role") == "family"])}}
         if isinstance(body.get("trip"), dict):
             body = {**body, "trip": _mask(body["trip"])}
     return body
@@ -115,10 +125,39 @@ def _mutate(trip_id: str, fn, retries: int = 3):
             get_store().put(trip, expected_rev=rev)
             if result.get("actions"):
                 log.info("decision %s: %s", trip_id, "; ".join(result["actions"]))
+            if trip.get("world", {}).get("inbound_arrived_at") and not trip.get("graded") and trip.get("predictions"):
+                _grade(trip_id)
+                trip = _load(trip_id)
             return trip, result
         except ConflictError:
             continue
     raise ConflictError(trip_id)
+
+
+def _grade(trip_id: str) -> None:
+    """Once the train reaches the change station: score every prediction and update what the model learned."""
+    from . import grading
+    try:
+        trip = _load(trip_id)
+        res = grading.grade_trip(trip)
+        if res:
+            params = grading.record(res)
+            log.info("decision %s: graded %d predictions, MAE %.1f min; learned sigma x%s fog x%s",
+                     trip_id, res["n"], res["mae"], params["sigma_k"], params["fog_k"])
+        trip["graded"] = {"at": res and res["graded_at"], "mae": res and res["mae"], "n": res and res["n"],
+                          "cover80": res and res["cover80"], "rr_mae": res and res["rr_mae"]}
+        trip["rev"] += 1
+        get_store().put(trip, expected_rev=trip["rev"] - 1)
+    except ConflictError:
+        pass
+    except Exception:
+        log.exception("grading failed for %s", trip_id)
+
+
+def _calibrate(t: dict) -> None:
+    from . import grading
+    p = grading.params()
+    t["world"]["calib"] = {"sigma_k": p["sigma_k"], "fog_k": p["fog_k"], "n": p["real_points"]}
 
 
 def api_handler(event, context=None):
@@ -144,6 +183,27 @@ def api_handler(event, context=None):
             return _resp(200, evaluation.run())
         query = {k: v[0] for k, v in parse_qs(event.get("rawQueryString") or "").items()}
         query.update(event.get("queryStringParameters") or {})
+        if path == "/telegram/webhook" and method == "POST":
+            from . import tg
+            hdrs = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
+            if not tg.configured() or hdrs.get("x-telegram-bot-api-secret-token") != tg.webhook_secret():
+                return _resp(403, {"error": "forbidden"})
+            try:
+                tg.handle_update(body, _mutate, _load)
+            except Exception:
+                log.exception("telegram update failed")
+            return _resp(200, {"ok": True})
+        if path == "/telegram/setup" and method == "POST":
+            from . import tg
+            if not tg.configured():
+                return _resp(503, {"error": "Telegram bot token is not configured", "code": "NOT_CONFIGURED"})
+            dom = event.get("requestContext", {}).get("domainName")
+            if not dom:
+                return _resp(400, {"error": "Run this on the deployed API"})
+            return _resp(200, tg.setup(f"https://{dom}"))
+        if path == "/scoreboard" and method == "GET":
+            from . import grading
+            return _resp(200, grading.scoreboard())
         if path == "/stations" and method == "GET":
             return _resp(200, da.search_stations(query.get("q", "")))
         if path == "/rail/status" and method == "GET":
@@ -158,6 +218,15 @@ def api_handler(event, context=None):
                              {"error": str(e), "code": e.code})
             return _resp(200, {"from": query["from"].upper(), "to": query["to"].upper(), "date": query["date"],
                                "trains": rows})
+        if path == "/grading/backtest" and method == "GET":
+            from . import grading
+            try:
+                return _resp(200, grading.backtest(query["train"], query["date"], query["station"]))
+            except KeyError as e:
+                return _resp(400, {"error": f"Missing query parameter {e.args[0]}"})
+            except rail.RailError as e:
+                return _resp(503 if e.code in ("NOT_CONFIGURED", "BUDGET", "NETWORK") else 502,
+                             {"error": str(e), "code": e.code})
         if path == "/planner" and method == "GET":
             from . import planner
             try:
@@ -189,6 +258,7 @@ def api_handler(event, context=None):
                 except rail.RailError as e:
                     return _resp(503, {"error": str(e), "code": e.code})
                 trip = _attach_share_and_email(engine.create_trip(spec), body.get("alert_email"))
+                _calibrate(trip)
                 get_store().put(trip)
                 trip, _ = _refresh(trip["trip_id"], force=True)
                 return _resp(201, trip)
@@ -200,7 +270,14 @@ def api_handler(event, context=None):
             ref = get_store().get(f"share:{m.group(1)}")
             if not ref:
                 return _resp(404, {"error": "This tracking link is not valid."})
-            return _resp(200, share_view(_load(ref["target"])))
+            view = share_view(_load(ref["target"]))
+            try:
+                from . import tg
+                if tg.configured() and tg.bot_username():
+                    view["telegram_url"] = f"https://t.me/{tg.bot_username()}?start=w{m.group(1)}"
+            except Exception:
+                pass
+            return _resp(200, view)
         m = re.fullmatch(r"/trips/([\w-]+)(/.*)?", path)
         if m:
             trip_id, sub = m.group(1), m.group(2) or ""
@@ -248,6 +325,18 @@ def api_handler(event, context=None):
                     log.warning("polly failed: %s", e)
                     return _resp(502, {"error": "Voice is unavailable right now.",
                                        "text": voice.script(_load(trip_id), lang)})
+            if sub == "/road" and method in ("GET", "POST"):
+                from . import road
+                r = road.for_trip(_load(trip_id))
+                _mutate(trip_id, lambda t: (t["world"].update(road=r), {"outcome": "applied"})[1])
+                return _resp(200, r)
+            if sub == "/telegram" and method == "POST":
+                from . import tg
+                if not tg.configured():
+                    return _resp(503, {"error": "The Telegram bot is not set up yet.", "code": "NOT_CONFIGURED"})
+                out = {}
+                _mutate(trip_id, lambda t: (out.update(tg.link_for(t)), {"outcome": "applied"})[1])
+                return _resp(200, out)
             if sub == "/refresh" and method == "POST":
                 trip, res = _refresh(trip_id, force=bool(body.get("force", True)))
                 return _resp(200, {"result": res, "trip": trip})
@@ -299,6 +388,7 @@ def _refresh(trip_id: str, force: bool = False):
 
     def apply(t):
         t["live"] = {**(t.get("live") or {}), **lv}
+        _calibrate(t)
         res = {"outcome": "noop", "summary": "", "actions": []}
         summaries = []
         for ev in events:

@@ -120,6 +120,35 @@ template.yaml       AWS SAM stack
 - **Connection buffer**: the train picker shows how much slack each connection leaves after the first train's arrival and transfer, and flags ones under 30 minutes as tight in fog.
 - **Recent trips**: trips started on a device are listed on the setup screen and can be reopened.
 
+## FogGuard on Telegram, escape by road, and a model that grades itself
+
+- **Alerts you can answer (Telegram).** Tap *Alerts on Telegram* on a trip and the bot is linked to it. Every alert
+  arrives as a message with buttons (take the new train, take the backup, road option, family link) plus a spoken
+  voice note from Amazon Polly in English or Hindi. A button press goes back to `POST /telegram/webhook`
+  (checked with Telegram's secret-token header) and is applied as an ordinary engine event, so it is logged in the
+  decision history like any other decision. Family members open the watch link from the family page and get the
+  same updates without the buttons. Commands: `/status /road /voice /hindi /score /stop`.
+- **Escape by road (Amazon Location Service).** When the train plan is bad, FogGuard routes a taxi from the change
+  station to the destination with Amazon Location `CalculateRoutes`. It then forecasts fog along that highway at the
+  hour you would drive it and slows those stretches (about 35 km/h in dense fog, 50 km/h in thick fog). It compares
+  the door-to-door arrival and a rough fare with the train plan's median arrival. It says *Take the road*,
+  *Road is faster, but risky* (dense fog at night) or *Stay with the train*. It is shown automatically when the
+  risk is high.
+- **FogGuard grades itself, and learns.** Every prediction (ETA, uncertainty, miss risk, fog delay, and RailRadar's
+  own prediction at the same moment) is logged. When the train reaches the change station, all of them are scored:
+  arrival error, whether the real time fell inside the 80% band, Brier score of the miss risk, and FogGuard against
+  RailRadar. Real outcomes (live trips, and back-tests on real finished runs via `/grading/backtest`) tune two
+  numbers used for live trips: the uncertainty scale and the fog-slowdown scale. Both are shrunk towards 1.0 and
+  clamped, so one odd night can't swing the model. Replays are scored but never used for learning. See *Track record*
+  in the app or `GET /scoreboard`.
+
+Setting up the bot once: create a bot with @BotFather and store its token yourself (never in code):
+
+```bash
+read -s "TG?Bot token: " && aws ssm put-parameter --name /fogguard/telegram-bot-token --type SecureString --value "$TG" --overwrite; unset TG
+curl -X POST "$API_URL/telegram/setup"
+```
+
 ## Live mode
 
 - **Stations**: the open Indian Railways dataset ([datameet/railways](https://github.com/datameet/railways), CC0) compiled into `backend/fogguard/data/stations.json` by `scripts/build_stations.py` (8,697 stations with coordinates, ranked by how many trains halt there).

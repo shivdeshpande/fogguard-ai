@@ -261,11 +261,15 @@ def _inbound_eta(trip: dict) -> tuple[datetime, float, float, bool]:
         return tu.parse(w["inbound_arrived_at"]), 0.0, 0.0, True
     eta = tu.add_min(tu.parse(trip["legs"]["inbound"]["sched_arr"]), w["inbound_delay_min"])
     rf = w.get("route_fog") or {}
+    calib = (w.get("calib") or {}) if trip.get("mode") == "live" else {}  # learned from graded real outcomes
+    fog_min = 0.0
     if rf.get("applied") and rf.get("fog_ahead_min"):
-        eta = tu.add_min(eta, rf["fog_ahead_min"])  # restricted speed through forecast fog
+        fog_min = rf["fog_ahead_min"] * float(calib.get("fog_k", 1.0))
+        eta = tu.add_min(eta, fog_min)  # restricted speed through forecast fog
     age = tu.minutes_between(tu.parse(w["train_ts"]), now) if w["train_ts"] else 30.0
     vis, _ = fog_at(trip, eta)
-    return eta, rk.delay_sigma(vis, age), age, False
+    w["_fog_min"] = round(fog_min, 1)
+    return eta, rk.delay_sigma(vis, age) * float(calib.get("sigma_k", 1.0)), age, False
 
 
 def _rank(trip: dict, eta, sigma) -> list[dict]:
@@ -394,6 +398,10 @@ def _evaluate(trip: dict, event_type: str) -> list[str]:
     else:
         trip["itinerary"] = None
 
+    if not arrived:
+        from . import grading
+        grading.log_prediction(trip, eta, sigma, w.pop("_fog_min", 0.0))
+    w.pop("_fog_min", None)
     _maybe_alert(trip, actions)
     return actions
 
@@ -450,6 +458,12 @@ def _maybe_alert(trip: dict, actions: list[str]) -> None:
             alert["channel"] = notifier.publish(trip, alert)
         except Exception as e:  # never lose the decision because delivery failed
             alert["channel"] = f"failed: {e}"
+        try:
+            from . import tg
+            if tg.push(trip, alert):
+                alert["channel"] = f"{alert['channel']}+telegram"
+        except Exception as e:
+            alert["telegram_error"] = str(e)[:200]
         trip["alerts"].append(alert)
         actions.append(f"Alert sent: {title}")
     fog_warned = last.get("fog_warned", False) or title == "Fog expected at arrival"

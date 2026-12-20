@@ -86,10 +86,16 @@ def script(trip: dict, lang: str = "en") -> str:
     return " ".join(out)
 
 
-def speak(trip: dict, lang: str = "en") -> dict:
-    text = script(trip, lang)
+def synth(text: str, lang: str = "en") -> bytes:
+    """MP3 bytes for any text (Amazon Polly neural, Indian English or Hindi)."""
     import boto3
     resp = boto3.client("polly").synthesize_speech(
-        Text=text, OutputFormat="mp3", Engine="neural", VoiceId=VOICE, LanguageCode="hi-IN" if lang == "hi" else "en-IN")
-    audio = resp["AudioStream"].read()
+        Text=text[:2900], OutputFormat="mp3", Engine="neural", VoiceId=VOICE,
+        LanguageCode="hi-IN" if lang == "hi" else "en-IN")
+    return resp["AudioStream"].read()
+
+
+def speak(trip: dict, lang: str = "en") -> dict:
+    text = script(trip, lang)
+    audio = synth(text, lang)
     return {"text": text, "lang": lang, "voice": VOICE, "audio_b64": base64.b64encode(audio).decode()}

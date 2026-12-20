@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: FogGuard AI - agentic connection-risk monitor (API Gateway, Lambda, EventBridge, DynamoDB, SNS, Bedrock via Strands Agents)
+Description: FogGuard AI - agentic connection-risk monitor (API Gateway, Lambda, EventBridge, DynamoDB, SNS, Polly, Location Service, Bedrock via Strands Agents)
 
 Parameters:
   AlertEmail:
@@ -27,9 +27,13 @@ Parameters:
     Type: String
     Default: https://main.d1vc7cp6x426bs.amplifyapp.com
     Description: Public URL of the dashboard, used for links in alert emails.
+  TelegramTokenParam:
+    Type: String
+    Default: /fogguard/telegram-bot-token
+    Description: SSM SecureString holding the Telegram bot token from @BotFather (create it yourself).
   RailDailyBudget:
     Type: String
-    Default: "15"
+    Default: "30"
     Description: Max RailRadar calls per IST day (free tier is 500/month).
 
 Conditions:
@@ -54,6 +58,8 @@ Globals:
         RAILRADAR_KEY_PARAM: !Ref RailKeyParam
         RAIL_DAILY_BUDGET: !Ref RailDailyBudget
         APP_URL: !Ref AppUrl
+        TELEGRAM_TOKEN_PARAM: !Ref TelegramTokenParam
+        MAP_REGION: !Ref AWS::Region
 
 Resources:
   TripsTable:
@@ -111,7 +117,12 @@ Resources:
               Resource: !Ref AlertsTopic
             - Effect: Allow
               Action: ssm:GetParameter
-              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${RailKeyParam}"
+              Resource:
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${RailKeyParam}"
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TelegramTokenParam}"
+            - Effect: Allow
+              Action: geo-routes:CalculateRoutes
+              Resource: !Sub "arn:aws:geo-routes:${AWS::Region}::provider/default"
       Events:
         Any:
           Type: HttpApi

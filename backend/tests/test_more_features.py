@@ -144,8 +144,9 @@ def test_arrival_distribution_falls_back_to_next_train():
 
 def test_planner_ranks_combinations(monkeypatch):
     from fogguard import fogmodel, planner, rail
+    from datetime import datetime, timedelta
     monkeypatch.setenv("RAILRADAR_API_KEY", "k")
-    sd = "2026-12-20"
+    sd = (datetime.now(tu.IST) + timedelta(days=2)).date().isoformat()  # always in the future
 
     def fake_between(frm, to, day, by_city=True):
         if to == "NDLS":

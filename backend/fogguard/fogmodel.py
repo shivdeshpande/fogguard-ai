@@ -31,17 +31,17 @@ def km_between(a: dict, b: dict) -> float:
     return 6371 * 2 * math.asin(math.sqrt(h))
 
 
-def cap_for(vis: float | None) -> float | None:
+def cap_for(vis: float | None, caps: tuple[float, float] = (DENSE_CAP_KMH, THICK_CAP_KMH)) -> float | None:
     if vis is None:
         return None
     if vis < 200:
-        return DENSE_CAP_KMH
+        return caps[0]
     if vis < 500:
-        return THICK_CAP_KMH
+        return caps[1]
     return None
 
 
-def fog_delay(points: list[dict]) -> dict:
+def fog_delay(points: list[dict], caps: tuple[float, float] = (DENSE_CAP_KMH, THICK_CAP_KMH)) -> dict:
     """points: ordered upcoming stops [{code, lat, lon, eta (ISO), vis, km?}].
 
     Returns {minutes, foggy_km, segments:[{from,to,km,normal_kmh,cap_kmh,extra_min}]}.
@@ -57,7 +57,7 @@ def fog_delay(points: list[dict]) -> dict:
         normal = min(130.0, max(30.0, km / hours)) if hours > 0 else 70.0
         worst = min(v for v in (a.get("vis"), b.get("vis")) if v is not None) if any(
             v is not None for v in (a.get("vis"), b.get("vis"))) else None
-        cap = cap_for(worst)
+        cap = cap_for(worst, caps)
         extra = max(0.0, km / cap * 60 - km / normal * 60) if cap and cap < normal else 0.0
         if cap:
             foggy += km
